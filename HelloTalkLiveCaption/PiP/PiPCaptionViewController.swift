@@ -2,7 +2,6 @@ import UIKit
 import AVKit
 
 /// Floating Picture-in-Picture content controller for iPhone 14 Plus (iOS 15+).
-/// Subclasses AVPictureInPictureVideoCallViewController as required by AVKit.
 final class PiPCaptionContentViewController: AVPictureInPictureVideoCallViewController {
 
     private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
@@ -10,10 +9,19 @@ final class PiPCaptionContentViewController: AVPictureInPictureVideoCallViewCont
     private let mainStack: UIStackView = {
         let s = UIStackView()
         s.axis = .vertical
-        s.spacing = 5
+        s.spacing = 4
         s.alignment = .fill
         s.translatesAutoresizingMaskIntoConstraints = false
         return s
+    }()
+
+    private let statusHeaderLabel: UILabel = {
+        let l = UILabel()
+        l.textColor = UIColor(white: 0.65, alpha: 1.0)
+        l.font = UIFont.systemFont(ofSize: 10, weight: .semibold)
+        l.text = "🎧 Sẵn sàng"
+        l.numberOfLines = 1
+        return l
     }()
 
     private let prevEnLabel: UILabel = {
@@ -68,10 +76,13 @@ final class PiPCaptionContentViewController: AVPictureInPictureVideoCallViewCont
         return l
     }()
 
+    private var isTranslateVisible = true
+    private var hasPrevVi = false
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        preferredContentSize = CGSize(width: 440, height: 196)
-        view.backgroundColor = UIColor.black.withAlphaComponent(0.72)
+        preferredContentSize = CGSize(width: 440, height: 208)
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.75)
         view.layer.cornerRadius = 16
         view.layer.masksToBounds = true
 
@@ -79,17 +90,56 @@ final class PiPCaptionContentViewController: AVPictureInPictureVideoCallViewCont
         blurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(blurView)
 
-        [prevEnLabel, prevViLabel, activeEnLabel, activeViLabel, quickReplyBanner].forEach {
+        [statusHeaderLabel, prevEnLabel, prevViLabel, activeEnLabel, activeViLabel, quickReplyBanner].forEach {
             mainStack.addArrangedSubview($0)
         }
         view.addSubview(mainStack)
 
         NSLayoutConstraint.activate([
-            mainStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
+            mainStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
             mainStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             mainStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             mainStack.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -8)
         ])
+    }
+
+    func applyTheme(_ themeIndex: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            switch themeIndex % 4 {
+            case 1: // Netflix Style (Yellow EN)
+                self.view.backgroundColor = UIColor.black.withAlphaComponent(0.88)
+                self.blurView.alpha = 0.4
+                self.activeEnLabel.textColor = UIColor(red: 255/255, green: 224/255, blue: 130/255, alpha: 1.0)
+            case 2: // Cinema Translucent 45%
+                self.view.backgroundColor = UIColor.black.withAlphaComponent(0.42)
+                self.blurView.alpha = 0.8
+                self.activeEnLabel.textColor = .white
+            case 3: // High Contrast Solid Dark
+                self.view.backgroundColor = UIColor(red: 14/255, green: 14/255, blue: 14/255, alpha: 0.96)
+                self.blurView.alpha = 0.1
+                self.activeEnLabel.textColor = .white
+            default: // Default Dark Blur 75%
+                self.view.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+                self.blurView.alpha = 1.0
+                self.activeEnLabel.textColor = .white
+            }
+        }
+    }
+
+    func setTranslateVisible(_ visible: Bool) {
+        isTranslateVisible = visible
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.activeViLabel.isHidden = !visible
+            self.prevViLabel.isHidden = !(visible && self.hasPrevVi)
+        }
+    }
+
+    func updateRouteBadge(_ text: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.statusHeaderLabel.text = text
+        }
     }
 
     func applyFontSize(_ sizePt: CGFloat) {
@@ -104,8 +154,9 @@ final class PiPCaptionContentViewController: AVPictureInPictureVideoCallViewCont
 
     func updateActiveCaption(english: String, vietnamese: String) {
         DispatchQueue.main.async { [weak self] in
-            if !english.isEmpty { self?.activeEnLabel.text = english }
-            if !vietnamese.isEmpty { self?.activeViLabel.text = vietnamese }
+            guard let self = self else { return }
+            if !english.isEmpty { self.activeEnLabel.text = english }
+            if !vietnamese.isEmpty { self.activeViLabel.text = vietnamese }
         }
     }
 
@@ -115,11 +166,25 @@ final class PiPCaptionContentViewController: AVPictureInPictureVideoCallViewCont
             if let pEn = previousEn, !pEn.isEmpty {
                 self.prevEnLabel.text = pEn
                 self.prevEnLabel.isHidden = false
-                self.prevViLabel.text = previousVi ?? ""
-                self.prevViLabel.isHidden = (previousVi ?? "").isEmpty
+                let pVi = previousVi ?? ""
+                self.hasPrevVi = !pVi.isEmpty
+                self.prevViLabel.text = pVi
+                self.prevViLabel.isHidden = !(self.isTranslateVisible && self.hasPrevVi)
             }
             self.activeEnLabel.text = english
             self.activeViLabel.text = vietnamese
+        }
+    }
+
+    func resetDisplay() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.hasPrevVi = false
+            self.prevEnLabel.isHidden = true
+            self.prevViLabel.isHidden = true
+            self.activeEnLabel.text = "Đang lắng nghe..."
+            self.activeViLabel.text = "Bản dịch tiếng Việt sẽ hiện ở đây"
+            self.quickReplyBanner.isHidden = true
         }
     }
 

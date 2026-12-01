@@ -66,14 +66,14 @@ jobs:
       - name: Publish Latest IPA Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1-ios
-          name: HelloTalk Live Caption iOS (iPhone 14 Plus)
+          tag_name: v1.1.0-ios
+          name: HelloTalk Live Caption iOS v1.1.0 (Soundcore R50i NC + Flagship Suite)
           files: HelloTalkLiveCaption.ipa
           body: |
-            Bản build tự động cho iPhone 14 Plus (iOS 15–18+):
-            - Sửa lỗi AVPictureInPictureVideoCallViewController & tối ưu khung PiP cho màn hình 6.7 inch
-            - SmartSentenceSegmenter (tự ngắt câu, thêm dấu ?) & Hybrid NMT
-            - Quick Reply Prompts + Dịch ngược Việt→Anh + Lịch sử 20 lượt + Thanh chỉnh cỡ chữ PiP
-            - Đã vượt qua kiểm thử tự động trên iPhone Simulator!
+            Bản nâng cấp toàn diện cho iPhone 14 Plus + tai nghe Bluetooth Soundcore R50i NC:
+            - Khắc phục lỗi mất tiếng/treo khi kết nối Bluetooth (AVAudioSession allowBluetoothA2DP + routeChangeNotification)
+            - Tích hợp ReplayKit Broadcast Extension (thu âm thanh nội bộ YouTube/HelloTalk khi đang nghe kín qua tai nghe Bluetooth)
+            - Bổ sung chạm từng từ tra nghĩa + phát âm TTS + Sổ Từ Vựng cá nhân
+            - Thêm 4 Theme màu PiP, nút Bật/Tắt dịch VI, lọc từ đệm, Tạm dừng, Sao chép toàn bộ hội thoại
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

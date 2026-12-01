@@ -20,6 +20,12 @@
 		110011 /* SmartSentenceSegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100012 /* SmartSentenceSegmenter.swift */; };
 		110012 /* QuickReplyGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100013 /* QuickReplyGenerator.swift */; };
 		110013 /* CaptionLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100014 /* CaptionLogicTests.swift */; };
+		110014 /* VocabularyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100015 /* VocabularyStore.swift */; };
+		110015 /* VocabularyViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100016 /* VocabularyViewController.swift */; };
+		110016 /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100017 /* ReplayKit.framework */; };
+		110017 /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100017 /* ReplayKit.framework */; };
+		110018 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100018 /* SampleHandler.swift */; };
+		110019 /* BroadcastAudioExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000003 /* BroadcastAudioExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -30,11 +36,33 @@
 			remoteGlobalIDString = 400001;
 			remoteInfo = HelloTalkLiveCaption;
 		};
+		500008 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 500002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 400003;
+			remoteInfo = BroadcastAudioExtension;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		200007 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				110019 /* BroadcastAudioExtension.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		000001 /* HelloTalkLiveCaption.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HelloTalkLiveCaption.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000002 /* HelloTalkLiveCaptionTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HelloTalkLiveCaptionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000003 /* BroadcastAudioExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BroadcastAudioExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		100001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		100002 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		100003 /* SpeechManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechManager.swift; sourceTree = "<group>"; };
@@ -49,6 +77,11 @@
 		100012 /* SmartSentenceSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSentenceSegmenter.swift; sourceTree = "<group>"; };
 		100013 /* QuickReplyGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickReplyGenerator.swift; sourceTree = "<group>"; };
 		100014 /* CaptionLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionLogicTests.swift; sourceTree = "<group>"; };
+		100015 /* VocabularyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyStore.swift; sourceTree = "<group>"; };
+		100016 /* VocabularyViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyViewController.swift; sourceTree = "<group>"; };
+		100017 /* ReplayKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ReplayKit.framework; path = System/Library/Frameworks/ReplayKit.framework; sourceTree = SDKROOT; };
+		100018 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
+		100019 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -59,6 +92,7 @@
 				110008 /* AVKit.framework in Frameworks */,
 				110009 /* AVFoundation.framework in Frameworks */,
 				110010 /* Speech.framework in Frameworks */,
+				110016 /* ReplayKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -69,6 +103,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		200008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				110017 /* ReplayKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -76,6 +118,7 @@
 			isa = PBXGroup;
 			children = (
 				300002 /* HelloTalkLiveCaption */,
+				300009 /* BroadcastAudioExtension */,
 				300008 /* HelloTalkLiveCaptionTests */,
 				300003 /* Frameworks */,
 				300004 /* Products */,
@@ -102,6 +145,7 @@
 				100008 /* AVKit.framework */,
 				100009 /* AVFoundation.framework */,
 				100010 /* Speech.framework */,
+				100017 /* ReplayKit.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -111,6 +155,7 @@
 			children = (
 				000001 /* HelloTalkLiveCaption.app */,
 				000002 /* HelloTalkLiveCaptionTests.xctest */,
+				000003 /* BroadcastAudioExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -122,6 +167,7 @@
 				100004 /* TranslationManager.swift */,
 				100012 /* SmartSentenceSegmenter.swift */,
 				100013 /* QuickReplyGenerator.swift */,
+				100015 /* VocabularyStore.swift */,
 			);
 			path = Managers;
 			sourceTree = "<group>";
@@ -138,6 +184,7 @@
 			isa = PBXGroup;
 			children = (
 				100006 /* MainViewController.swift */,
+				100016 /* VocabularyViewController.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -150,6 +197,15 @@
 			path = HelloTalkLiveCaptionTests;
 			sourceTree = "<group>";
 		};
+		300009 /* BroadcastAudioExtension */ = {
+			isa = PBXGroup;
+			children = (
+				100018 /* SampleHandler.swift */,
+				100019 /* Info.plist */,
+			);
+			path = BroadcastAudioExtension;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -160,10 +216,12 @@
 				200002 /* Sources */,
 				200001 /* Frameworks */,
 				200003 /* Resources */,
+				200007 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				500007 /* PBXTargetDependency */,
 			);
 			name = HelloTalkLiveCaption;
 			productName = HelloTalkLiveCaption;
@@ -188,6 +246,23 @@
 			productReference = 000002 /* HelloTalkLiveCaptionTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		400003 /* BroadcastAudioExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 500009 /* Build configuration list for PBXNativeTarget "BroadcastAudioExtension" */;
+			buildPhases = (
+				200009 /* Sources */,
+				200008 /* Frameworks */,
+				200010 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BroadcastAudioExtension;
+			productName = BroadcastAudioExtension;
+			productReference = 000003 /* BroadcastAudioExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -204,6 +279,9 @@
 					400002 = {
 						CreatedOnToolsVersion = 15.0;
 						TestTargetID = 400001;
+					};
+					400003 = {
+						CreatedOnToolsVersion = 15.0;
 					};
 				};
 			};
@@ -222,6 +300,7 @@
 			targets = (
 				400001 /* HelloTalkLiveCaption */,
 				400002 /* HelloTalkLiveCaptionTests */,
+				400003 /* BroadcastAudioExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -236,6 +315,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		200006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		200010 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -257,6 +343,8 @@
 				110006 /* MainViewController.swift in Sources */,
 				110011 /* SmartSentenceSegmenter.swift in Sources */,
 				110012 /* QuickReplyGenerator.swift in Sources */,
+				110014 /* VocabularyStore.swift in Sources */,
+				110015 /* VocabularyViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -268,6 +356,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		200009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				110018 /* SampleHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -275,6 +371,11 @@
 			isa = PBXTargetDependency;
 			target = 400001 /* HelloTalkLiveCaption */;
 			targetProxy = 500005 /* PBXContainerItemProxy */;
+		};
+		500007 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 400003 /* BroadcastAudioExtension */;
+			targetProxy = 500008 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -409,6 +510,46 @@
 			};
 			name = Release;
 		};
+		600007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				INFOPLIST_FILE = BroadcastAudioExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.hellotalk.livecaption.BroadcastAudioExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Debug;
+		};
+		600008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				INFOPLIST_FILE = BroadcastAudioExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.hellotalk.livecaption.BroadcastAudioExtension;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -435,6 +576,15 @@
 			buildConfigurations = (
 				600005 /* Debug */,
 				600006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		500009 /* Build configuration list for PBXNativeTarget "BroadcastAudioExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				600007 /* Debug */,
+				600008 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

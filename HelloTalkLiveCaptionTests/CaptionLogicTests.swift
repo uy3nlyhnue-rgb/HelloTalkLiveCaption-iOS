@@ -34,4 +34,23 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertTrue(replies.first?.english.contains("loud and clear") == true)
         XCTAssertFalse(replies.first?.vietnamese.isEmpty == true)
     }
+
+    func testVocabularyStorePersistence() {
+        let tmpUrl = FileManager.default.temporaryDirectory.appendingPathComponent("test_vocab_\(UUID().uuidString).json")
+        let store = VocabularyStore(customURL: tmpUrl)
+        store.save(english: "awesome", vietnamese: "tuyệt vời")
+        store.save(english: "never mind", vietnamese: "đừng bận tâm")
+
+        let all = store.loadAll()
+        XCTAssertEqual(all.count, 2)
+        XCTAssertEqual(all.first?.english, "never mind")
+
+        if let idToDel = all.first?.id {
+            store.delete(id: idToDel)
+        }
+        XCTAssertEqual(store.loadAll().count, 1)
+        store.clearAll()
+        XCTAssertEqual(store.loadAll().count, 0)
+        try? FileManager.default.removeItem(at: tmpUrl)
+    }
 }
