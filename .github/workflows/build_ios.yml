@@ -20,10 +20,8 @@ jobs:
       - name: Check Xcode & Available Simulators
         run: |
           xcodebuild -version
-          SIM_ID=$(xcrun simctl list devices available | grep -E "iPhone 14 Plus|iPhone 15 Plus|iPhone 16 Plus|iPhone 16|iPhone 15" | head -n 1 | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' || true)
-          if [ -z "$SIM_ID" ]; then
-            SIM_ID=$(xcrun simctl list devices available | grep "iPhone " | head -n 1 | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' || true)
-          fi
+          xcodebuild -project HelloTalkLiveCaption.xcodeproj -scheme HelloTalkLiveCaption -showdestinations
+          SIM_ID=$(xcodebuild -project HelloTalkLiveCaption.xcodeproj -scheme HelloTalkLiveCaption -showdestinations | grep "platform:iOS Simulator" | grep -v "placeholder" | grep -E "iPhone 14 Plus|iPhone 15 Plus|iPhone 16|iPhone" | head -n 1 | sed -n 's/.*id:\([^,]*\).*/\1/p' || true)
           echo "Selected Simulator ID: $SIM_ID"
           echo "SIM_ID=$SIM_ID" >> $GITHUB_ENV
 
