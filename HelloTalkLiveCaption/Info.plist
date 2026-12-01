@@ -30,6 +30,7 @@
 	<string>Ứng dụng cần kết nối nội bộ để nhận luồng âm thanh truyền phát từ Broadcast Extension khi bạn đeo tai nghe Bluetooth.</string>
 	<key>NSBonjourServices</key>
 	<array>
+		<string>_htcaption._tcp</string>
 		<string>_htcaption._udp</string>
 	</array>
     <key>UIBackgroundModes</key>

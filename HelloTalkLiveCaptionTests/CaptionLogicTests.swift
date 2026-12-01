@@ -64,10 +64,41 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(1.50), 1.00, accuracy: 0.001)
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.65), 0.65, accuracy: 0.001)
 
-        // Verify SampleBuffer bitmap PiP frame renders non-nil IOSurface buffer & PTT state updates
+        // Verify HelloTalk CC display modes & SampleBuffer bitmap frame rendering
         let vc = PiPCaptionContentViewController()
+        vc.setDisplayMode(.vietnameseOnly)
+        XCTAssertEqual(vc.displayMode, .vietnameseOnly)
+        XCTAssertTrue(vc.isTranslateVisible)
+        vc.setDisplayMode(.originalOnly)
+        XCTAssertFalse(vc.isTranslateVisible)
+        vc.setDisplayMode(.bilingual)
+        vc.setSourceBadge("🇯🇵 JA")
         vc.updateActiveCaption(english: "How are you?", vietnamese: "Bạn khỏe không?")
         XCTAssertNotNil(vc.renderPixelBuffer())
+    }
+
+    func testAudioRingBridgeWriteReadRoundtrip() {
+        let tmpUrl = FileManager.default.temporaryDirectory.appendingPathComponent("test_ring_\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: tmpUrl) }
+
+        guard let writer = AudioRingBridge.openFile(at: tmpUrl, resetHeader: true),
+              let reader = AudioRingBridge.openFile(at: tmpUrl, resetHeader: false) else {
+            XCTFail("Expected ring bridge file to open")
+            return
+        }
+
+        let input: [Int16] = [100, -250, 1200, -32700, 42]
+        let ok = input.withUnsafeBufferPointer { ptr in
+            writer.writeSamples(ptr.baseAddress!, count: ptr.count)
+        }
+        XCTAssertTrue(ok)
+
+        var out: [Int16] = []
+        let count = reader.readAvailableSamples(into: &out)
+        XCTAssertEqual(count, input.count)
+        XCTAssertEqual(Array(out.prefix(count)), input)
+        writer.close()
+        reader.close()
     }
 
     func testSourceLanguagesAndCjkFormatting() {

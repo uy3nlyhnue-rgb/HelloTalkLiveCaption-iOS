@@ -26,6 +26,8 @@
 		110017 /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100017 /* ReplayKit.framework */; };
 		110018 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100018 /* SampleHandler.swift */; };
 		110019 /* BroadcastAudioExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000003 /* BroadcastAudioExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		110020 /* AudioRingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100020 /* AudioRingBridge.swift */; };
+		110021 /* AudioRingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100020 /* AudioRingBridge.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -82,6 +84,7 @@
 		100017 /* ReplayKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ReplayKit.framework; path = System/Library/Frameworks/ReplayKit.framework; sourceTree = SDKROOT; };
 		100018 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		100019 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		100020 /* AudioRingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRingBridge.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -168,6 +171,7 @@
 				100012 /* SmartSentenceSegmenter.swift */,
 				100013 /* QuickReplyGenerator.swift */,
 				100015 /* VocabularyStore.swift */,
+				100020 /* AudioRingBridge.swift */,
 			);
 			path = Managers;
 			sourceTree = "<group>";
@@ -345,6 +349,7 @@
 				110012 /* QuickReplyGenerator.swift in Sources */,
 				110014 /* VocabularyStore.swift in Sources */,
 				110015 /* VocabularyViewController.swift in Sources */,
+				110020 /* AudioRingBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -361,6 +366,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				110018 /* SampleHandler.swift in Sources */,
+				110021 /* AudioRingBridge.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -447,6 +453,7 @@
 		600003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = HelloTalkLiveCaption/HelloTalkLiveCaption.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGNING_ALLOWED = NO;
 				INFOPLIST_FILE = HelloTalkLiveCaption/Info.plist;
@@ -465,6 +472,7 @@
 		600004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = HelloTalkLiveCaption/HelloTalkLiveCaption.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGNING_ALLOWED = NO;
 				INFOPLIST_FILE = HelloTalkLiveCaption/Info.plist;
@@ -514,6 +522,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = BroadcastAudioExtension/BroadcastAudioExtension.entitlements;
+				CODE_SIGN_IDENTITY = "";
 				CODE_SIGNING_ALLOWED = NO;
 				INFOPLIST_FILE = BroadcastAudioExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -534,6 +544,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = BroadcastAudioExtension/BroadcastAudioExtension.entitlements;
+				CODE_SIGN_IDENTITY = "";
 				CODE_SIGNING_ALLOWED = NO;
 				INFOPLIST_FILE = BroadcastAudioExtension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;

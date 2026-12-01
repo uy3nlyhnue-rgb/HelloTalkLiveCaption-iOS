@@ -1,31 +1,63 @@
 import ReplayKit
 import CoreMedia
 import AVFoundation
+import Network
 import Darwin
 
 /// Captures internal iOS app audio (HelloTalk Voice Room VoIP) via ReplayKit
-/// while keeping Bluetooth earbuds (Soundcore R50i NC) in full A2DP Stereo output.
-/// Handles Float32, Int16 (LE & BE), and Int32 PCM formats across all sample rates (8k..48k),
-/// resamples to 16kHz Mono Int16 PCM, and streams over localhost UDP 127.0.0.1:49210.
+/// with minimal RAM (<10MB) and zero mic stealing so HelloTalk VoIP stays stable.
+/// Multi-transport pipeline (in priority order):
+///   1. App Group binary ring buffer (`AudioRingBridge` - works natively on AltStore/SideStore/Paid Dev)
+///   2. Local Network TCP (`NWConnection` 127.0.0.1:49211)
+///   3. Localhost UDP fallback (`127.0.0.1:49210`)
 final class SampleHandler: RPBroadcastSampleHandler {
 
     private let udpPort: UInt16 = 49210
+    private let tcpPort: UInt16 = 49211
     private var sockFd: Int32 = -1
     private var destAddr = sockaddr_in()
     private var resamplePhase: Double = 0.0
 
-    // Telemetry state (throttled Darwin notifications so user sees exact failure reason)
+    // Reusable pre-allocated buffers to keep ReplayKit Extension RAM well below the 50MB Jetsam cap
+    private var outSamples: [Int16] = {
+        var arr: [Int16] = []
+        arr.reserveCapacity(4096)
+        return arr
+    }()
+    private let maxChannels = 8
+    private lazy var ablStorageSize = MemoryLayout<AudioBufferList>.size + max(0, maxChannels - 1) * MemoryLayout<AudioBuffer>.size
+    private lazy var ablStoragePtr = UnsafeMutableRawPointer.allocate(byteCount: ablStorageSize, alignment: MemoryLayout<AudioBufferList>.alignment)
+
+    // Transports
+    private var ringBridge: AudioRingBridge?
+    private var tcpConnection: NWConnection?
+    private let tcpQueue = DispatchQueue(label: "ht.broadcast.tcp")
+    private var isTcpReady = false
+
+    // Throttled telemetry state
     private var didSignalActiveAudio = false
-    private var didSignalUdpOk = false
+    private var signalledTransport: String?
     private var silentBufferStreak = 0
     private var lastEpermNotifyTime: CFAbsoluteTime = 0
     private var lastSilentNotifyTime: CFAbsoluteTime = 0
 
+    deinit {
+        ablStoragePtr.deallocate()
+    }
+
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         didSignalActiveAudio = false
-        didSignalUdpOk = false
+        signalledTransport = nil
         silentBufferStreak = 0
-        openUdpSocket()
+        resamplePhase = 0.0
+
+        ringBridge = AudioRingBridge.openIfAvailable(resetHeader: true)
+        if ringBridge != nil {
+            signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.appgroup")
+        } else {
+            openTcpConnection()
+            openUdpSocket()
+        }
         postDarwinNotification("com.hellotalk.livecaption.broadcast.started")
     }
 
@@ -34,17 +66,21 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastFinished() {
         postDarwinNotification("com.hellotalk.livecaption.broadcast.stopped")
+        ringBridge?.close()
+        ringBridge = nil
+        closeTcpConnection()
         closeUdpSocket()
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
+        // Ignore .video and .audioMic completely so HelloTalk keeps full VoIP mic/network control.
         guard sampleBufferType == .audioApp else { return }
         guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
               let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else { return }
 
         let asbd = asbdPtr.pointee
         let sampleRate = asbd.mSampleRate > 0 ? asbd.mSampleRate : 44100.0
-        let channels = max(1, Int(asbd.mChannelsPerFrame))
+        let channels = max(1, min(maxChannels, Int(asbd.mChannelsPerFrame)))
         let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
         let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
         let isBigEndian = (asbd.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0
@@ -52,9 +88,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
         var blockBuffer: CMBlockBuffer?
         let listSize = MemoryLayout<AudioBufferList>.size + max(0, channels - 1) * MemoryLayout<AudioBuffer>.size
-        let rawListPtr = UnsafeMutableRawPointer.allocate(byteCount: listSize, alignment: MemoryLayout<AudioBufferList>.alignment)
-        defer { rawListPtr.deallocate() }
-        let ablPtr = rawListPtr.assumingMemoryBound(to: AudioBufferList.self)
+        let ablPtr = ablStoragePtr.assumingMemoryBound(to: AudioBufferList.self)
 
         let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
             sampleBuffer,
@@ -78,8 +112,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard frameCount > 0 else { return }
 
         let step = sampleRate / 16000.0
-        var outSamples: [Int16] = []
-        outSamples.reserveCapacity(Int(Double(frameCount) / step) + 4)
+        outSamples.removeAll(keepingCapacity: true)
 
         var pos = resamplePhase
         while pos < Double(frameCount) {
@@ -147,7 +180,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         resamplePhase = pos - Double(frameCount)
 
         if !outSamples.isEmpty {
-            let peak = outSamples.reduce(Int32(0)) { max($0, abs(Int32($1))) }
+            var peak: Int32 = 0
+            for s in outSamples {
+                let a = abs(Int32(s))
+                if a > peak { peak = a }
+            }
             if peak > 6 {
                 silentBufferStreak = 0
                 if !didSignalActiveAudio {
@@ -162,8 +199,55 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     postDarwinNotification("com.hellotalk.livecaption.broadcast.audio.silent")
                 }
             }
-            sendUdpPcm(samples: outSamples)
+
+            if let ring = ringBridge {
+                let wrote = outSamples.withUnsafeBufferPointer { ptr -> Bool in
+                    guard let base = ptr.baseAddress else { return false }
+                    return ring.writeSamples(base, count: ptr.count)
+                }
+                if wrote {
+                    signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.appgroup")
+                    return
+                }
+            }
+
+            if isTcpReady, let tcp = tcpConnection {
+                let data = outSamples.withUnsafeBufferPointer { Data(buffer: $0) }
+                tcp.send(content: data, completion: .contentProcessed { _ in })
+                signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.tcp")
+            } else {
+                sendUdpPcm(samples: outSamples)
+            }
         }
+    }
+
+    private func openTcpConnection() {
+        closeTcpConnection()
+        let params = NWParameters.tcp
+        if let tcpOpts = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
+            tcpOpts.noDelay = true
+        }
+        let endpoint = NWEndpoint.hostPort(host: .ipv4(IPv4Address("127.0.0.1")!), port: NWEndpoint.Port(rawValue: tcpPort)!)
+        let conn = NWConnection(to: endpoint, using: params)
+        conn.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .ready:
+                self?.isTcpReady = true
+                self?.signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.tcp")
+            case .failed, .cancelled:
+                self?.isTcpReady = false
+            default:
+                break
+            }
+        }
+        conn.start(queue: tcpQueue)
+        tcpConnection = conn
+    }
+
+    private func closeTcpConnection() {
+        isTcpReady = false
+        tcpConnection?.cancel()
+        tcpConnection = nil
     }
 
     private func openUdpSocket() {
@@ -192,10 +276,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     addrPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
                         let sent = Darwin.sendto(sockFd, slicePtr, byteLen, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
                         if sent > 0 {
-                            if !self.didSignalUdpOk {
-                                self.didSignalUdpOk = true
-                                self.postDarwinNotification("com.hellotalk.livecaption.broadcast.udp.ok")
-                            }
+                            self.signalTransportOnce("com.hellotalk.livecaption.broadcast.udp.ok")
                         } else {
                             let err = errno
                             let now = CFAbsoluteTimeGetCurrent()
@@ -215,6 +296,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
         if sockFd >= 0 {
             Darwin.close(sockFd)
             sockFd = -1
+        }
+    }
+
+    private func signalTransportOnce(_ name: String) {
+        if signalledTransport != name {
+            signalledTransport = name
+            postDarwinNotification(name)
         }
     }
 

@@ -98,10 +98,17 @@ final class SpeechManager: NSObject {
     private var turnSilenceFired = false
     private var latestViPttTranscript = ""
 
-    // Localhost UDP receiver for ReplayKit Broadcast internal audio (16kHz Mono Int16 -> Float32)
+    // Multi-transport ReplayKit Broadcast receivers (App Group Ring -> TCP :49211 -> UDP :49210)
     private let udpPort: UInt16 = 49210
+    private let tcpPort: UInt16 = 49211
     private var udpSockFd: Int32 = -1
     private var udpThread: Thread?
+    private var ringBridge: AudioRingBridge?
+    private var ringThread: Thread?
+    private var tcpListener: NWListener?
+    private var tcpConnections: [NWConnection] = []
+    private let tcpQueue = DispatchQueue(label: "ht.speech.tcp")
+    private var tcpLeftoverByte: UInt8?
     private let float16kFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)
     private var nativeConverter: AVAudioConverter?
     private var nativeTargetFormat: AVAudioFormat?
@@ -109,7 +116,8 @@ final class SpeechManager: NSObject {
     // Silent keep-alive audio player so iOS never suspends the app/PiP when user switches to HelloTalk Voice Room
     private var silentKeepAlivePlayer: AVAudioPlayer?
     private let audioLock = NSLock()
-    private var localNetBrowser: NWBrowser?
+    private var tcpBrowser: NWBrowser?
+    private var udpBrowser: NWBrowser?
 
     var onPartialSpeech: ((String) -> Void)?
     var onFinalSpeech: ((String) -> Void)?
@@ -149,23 +157,36 @@ final class SpeechManager: NSObject {
     func requestLocalNetworkAuthorization() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            self.localNetBrowser?.cancel()
-            let params = NWParameters.udp
-            params.includePeerToPeer = true
-            let browser = NWBrowser(for: .bonjour(type: "_htcaption._udp", domain: nil), using: params)
-            browser.stateUpdateHandler = { [weak self] state in
+            self.tcpBrowser?.cancel()
+            self.udpBrowser?.cancel()
+
+            let tcpParams = NWParameters.tcp
+            tcpParams.includePeerToPeer = true
+            let tBrowser = NWBrowser(for: .bonjour(type: "_htcaption._tcp", domain: nil), using: tcpParams)
+            tBrowser.stateUpdateHandler = { [weak self] state in
                 if case .waiting(let err) = state {
                     DispatchQueue.main.async {
                         self?.onBroadcastDiagnostic?("⚠ Quyền Mạng cục bộ đang tắt/chờ (\(err.localizedDescription)). Bật trong Cài đặt → HT LiveCaption!")
                     }
                 }
             }
-            browser.start(queue: .main)
-            self.localNetBrowser = browser
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self, weak browser] in
-                if self?.localNetBrowser === browser {
-                    browser?.cancel()
-                    self?.localNetBrowser = nil
+            tBrowser.start(queue: .main)
+            self.tcpBrowser = tBrowser
+
+            let udpParams = NWParameters.udp
+            udpParams.includePeerToPeer = true
+            let uBrowser = NWBrowser(for: .bonjour(type: "_htcaption._udp", domain: nil), using: udpParams)
+            uBrowser.start(queue: .main)
+            self.udpBrowser = uBrowser
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self, weak tBrowser, weak uBrowser] in
+                if self?.tcpBrowser === tBrowser {
+                    tBrowser?.cancel()
+                    self?.tcpBrowser = nil
+                }
+                if self?.udpBrowser === uBrowser {
+                    uBrowser?.cancel()
+                    self?.udpBrowser = nil
                 }
             }
         }
@@ -236,7 +257,7 @@ final class SpeechManager: NSObject {
         if inputMode == .broadcastInternal {
             requestLocalNetworkAuthorization()
             startSilentKeepAlive()
-            startUdpBroadcastReceiver()
+            startBroadcastReceivers()
         } else {
             stopSilentKeepAlive()
             try startAudioEngineCapture()
@@ -263,7 +284,7 @@ final class SpeechManager: NSObject {
         audioLock.unlock()
 
         stopAudioEngineCapture()
-        stopUdpBroadcastReceiver()
+        stopBroadcastReceivers()
         stopSilentKeepAlive()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -322,7 +343,7 @@ final class SpeechManager: NSObject {
         latestViPttTranscript = ""
         isVietnamesePttActive = true
         if inputMode == .broadcastInternal {
-            stopUdpBroadcastReceiver()
+            stopBroadcastReceivers()
             try? configureAudioSession(forVietnamesePtt: true)
             try? startAudioEngineCapture()
         }
@@ -337,7 +358,7 @@ final class SpeechManager: NSObject {
             if inputMode == .broadcastInternal {
                 stopAudioEngineCapture()
                 try? configureAudioSession(forVietnamesePtt: false)
-                startUdpBroadcastReceiver()
+                startBroadcastReceivers()
             }
             beginRecognitionTask(forVietnamese: false)
         }
@@ -370,10 +391,11 @@ final class SpeechManager: NSObject {
         case .bluetoothHfpMic:
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [
                 .mixWithOthers,
-                .allowBluetooth
+                .allowBluetooth,
+                .allowBluetoothA2DP
             ])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
-            if let btInput = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
+            if let btInput = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) ?? session.availableInputs?.first {
                 try? session.setPreferredInput(btInput)
             }
         }
@@ -381,6 +403,7 @@ final class SpeechManager: NSObject {
 
     private func startAudioEngineCapture() throws {
         stopAudioEngineCapture()
+        audioEngine.reset()
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0 && format.channelCount > 0 else {
@@ -403,10 +426,110 @@ final class SpeechManager: NSObject {
         audioEngine.inputNode.removeTap(onBus: 0)
     }
 
-    // MARK: - ReplayKit Broadcast UDP Receiver (Int16 -> Float32 nativeAudioFormat)
+    // MARK: - Multi-Transport ReplayKit Broadcast Receiver (App Group -> TCP -> UDP)
+
+    private func startBroadcastReceivers() {
+        stopBroadcastReceivers()
+
+        if let bridge = AudioRingBridge.openIfAvailable(resetHeader: false) {
+            ringBridge = bridge
+            let thread = Thread { [weak self] in
+                self?.ringPollLoop(bridge: bridge)
+            }
+            thread.name = "HT-Broadcast-Ring"
+            ringThread = thread
+            thread.start()
+        }
+
+        startTcpListener()
+        startUdpBroadcastReceiver()
+    }
+
+    private func stopBroadcastReceivers() {
+        ringThread?.cancel()
+        ringThread = nil
+        ringBridge?.close()
+        ringBridge = nil
+
+        stopTcpListener()
+        stopUdpBroadcastReceiver()
+    }
+
+    private func ringPollLoop(bridge: AudioRingBridge) {
+        var samples = [Int16](repeating: 0, count: 4096)
+        while isListening && inputMode == .broadcastInternal && !isVietnamesePttActive && !Thread.current.isCancelled {
+            let count = bridge.readAvailableSamples(into: &samples)
+            if count > 0 && !isPaused {
+                samples.withUnsafeBufferPointer { ptr in
+                    if let base = ptr.baseAddress {
+                        feedBroadcastInt16Samples(base, sampleCount: count)
+                    }
+                }
+            } else {
+                Thread.sleep(forTimeInterval: 0.015)
+            }
+        }
+    }
+
+    private func startTcpListener() {
+        stopTcpListener()
+        tcpLeftoverByte = nil
+        guard let port = NWEndpoint.Port(rawValue: tcpPort),
+              let listener = try? NWListener(using: .tcp, on: port) else { return }
+
+        listener.newConnectionHandler = { [weak self] conn in
+            guard let self = self else { return }
+            self.audioLock.lock()
+            self.tcpConnections.append(conn)
+            self.audioLock.unlock()
+            conn.start(queue: self.tcpQueue)
+            self.receiveTcpChunk(from: conn)
+        }
+        listener.start(queue: tcpQueue)
+        tcpListener = listener
+    }
+
+    private func receiveTcpChunk(from conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 2, maximumLength: 8192) { [weak self] data, _, isComplete, error in
+            guard let self = self else { return }
+            if let data = data, !data.isEmpty, self.isListening, self.inputMode == .broadcastInternal, !self.isVietnamesePttActive, !self.isPaused {
+                var combined = Data()
+                if let leftover = self.tcpLeftoverByte {
+                    combined.append(leftover)
+                    self.tcpLeftoverByte = nil
+                }
+                combined.append(data)
+                if combined.count % 2 == 1 {
+                    self.tcpLeftoverByte = combined.removeLast()
+                }
+                let sampleCount = combined.count / 2
+                if sampleCount > 0 {
+                    combined.withUnsafeBytes { rawPtr in
+                        let src = rawPtr.bindMemory(to: Int16.self)
+                        if let base = src.baseAddress {
+                            self.feedBroadcastInt16Samples(base, sampleCount: sampleCount)
+                        }
+                    }
+                }
+            }
+            if !isComplete && error == nil && self.isListening {
+                self.receiveTcpChunk(from: conn)
+            }
+        }
+    }
+
+    private func stopTcpListener() {
+        tcpListener?.cancel()
+        tcpListener = nil
+        audioLock.lock()
+        let conns = tcpConnections
+        tcpConnections.removeAll()
+        tcpLeftoverByte = nil
+        audioLock.unlock()
+        conns.forEach { $0.cancel() }
+    }
 
     private func startUdpBroadcastReceiver() {
-        stopUdpBroadcastReceiver()
         let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else { return }
 
@@ -452,31 +575,39 @@ final class SpeechManager: NSObject {
             let n = Darwin.recv(fd, &rawBytes, rawBytes.count, 0)
             if n > 1 && !isPaused {
                 let sampleCount = n / 2
-                guard let srcFmt = float16kFormat,
-                      let floatBuf = AVAudioPCMBuffer(pcmFormat: srcFmt, frameCapacity: AVAudioFrameCount(sampleCount)),
-                      let floatPtr = floatBuf.floatChannelData?[0] else { continue }
-                floatBuf.frameLength = AVAudioFrameCount(sampleCount)
-
-                var sumSq: Float = 0
                 rawBytes.withUnsafeBytes { rawPtr in
                     let src = rawPtr.bindMemory(to: Int16.self)
-                    for i in 0..<sampleCount {
-                        let f = Float(src[i]) / 32768.0
-                        floatPtr[i] = f
-                        sumSq += f * f
+                    if let base = src.baseAddress {
+                        feedBroadcastInt16Samples(base, sampleCount: sampleCount)
                     }
                 }
-
-                audioLock.lock()
-                broadcastPacketsReceived += 1
-                let count = broadcastPacketsReceived
-                audioLock.unlock()
-                let rms = sqrt(sumSq / Float(max(1, sampleCount)))
-                appendConvertedFloatBuffer(floatBuf)
-                evaluateRmsTurn(rms: Double(rms), threshold: 0.012)
-                emitSignal(rms: rms, packetCount: count)
             }
         }
+    }
+
+    private func feedBroadcastInt16Samples(_ src: UnsafePointer<Int16>, sampleCount: Int) {
+        guard sampleCount > 0,
+              let srcFmt = float16kFormat,
+              let floatBuf = AVAudioPCMBuffer(pcmFormat: srcFmt, frameCapacity: AVAudioFrameCount(sampleCount)),
+              let floatPtr = floatBuf.floatChannelData?[0] else { return }
+        floatBuf.frameLength = AVAudioFrameCount(sampleCount)
+
+        var sumSq: Float = 0
+        for i in 0..<sampleCount {
+            let f = Float(src[i]) / 32768.0
+            floatPtr[i] = f
+            sumSq += f * f
+        }
+
+        audioLock.lock()
+        broadcastPacketsReceived += 1
+        let count = broadcastPacketsReceived
+        audioLock.unlock()
+
+        let rms = sqrt(sumSq / Float(max(1, sampleCount)))
+        appendConvertedFloatBuffer(floatBuf)
+        evaluateRmsTurn(rms: Double(rms), threshold: 0.012)
+        emitSignal(rms: rms, packetCount: count)
     }
 
     /// Converts 16kHz Float32 buffer to `activeRequest.nativeAudioFormat` if SFSpeechRecognizer
@@ -649,8 +780,8 @@ final class SpeechManager: NSObject {
             guard self.isListening else { return }
 
             if self.inputMode == .broadcastInternal && !self.isVietnamesePttActive {
-                try? self.configureAudioSession(forVietnamesePtt: false)
-                self.startSilentKeepAlive()
+                // Passive VoIP coexistence: avoid grabbing AVAudioSession during HelloTalk Bluetooth handshakes
+                return
             } else {
                 do {
                     try self.configureAudioSession(forVietnamesePtt: self.isVietnamesePttActive)
@@ -745,6 +876,8 @@ final class SpeechManager: NSObject {
         )
 
         let diagEventNames = [
+            "com.hellotalk.livecaption.broadcast.ipc.appgroup",
+            "com.hellotalk.livecaption.broadcast.ipc.tcp",
             "com.hellotalk.livecaption.broadcast.udp.ok",
             "com.hellotalk.livecaption.broadcast.udp.eperm",
             "com.hellotalk.livecaption.broadcast.audio.active",
@@ -759,11 +892,15 @@ final class SpeechManager: NSObject {
                     let mgr = Unmanaged<SpeechManager>.fromOpaque(obs).takeUnretainedValue()
                     let mapped: String
                     if cfName.hasSuffix("udp.eperm") {
-                        mapped = "⚠ Bị chặn Mạng cục bộ (EPERM)! Vào Cài đặt → HT LiveCaption → Bật Mạng cục bộ."
+                        mapped = "⚠ Bị chặn Mạng cục bộ (EPERM) trên Sideloadly! Thử bật Mạng cục bộ trong Cài đặt hoặc cài qua AltStore/SideStore."
+                    } else if cfName.hasSuffix("ipc.appgroup") {
+                        mapped = "✓ App Group đã kết nối (không cần Mạng cục bộ)! Đang chờ âm thanh..."
+                    } else if cfName.hasSuffix("ipc.tcp") {
+                        mapped = "✓ Extension đã nối TCP cục bộ! Đang chờ âm thanh..."
                     } else if cfName.hasSuffix("audio.active") {
-                        mapped = "✓ Extension đã thu âm thanh nội bộ (.audioApp)!"
+                        mapped = "✓ Đã thu âm thanh nội bộ HelloTalk (.audioApp)!"
                     } else if cfName.hasSuffix("audio.silent") {
-                        mapped = "⚠ Extension chạy nhưng HelloTalk VoIP đang khóa âm thanh Bluetooth (0dB). Thử loa ngoài + Mic iPhone!"
+                        mapped = "⚠ Extension chạy nhưng HelloTalk VoIP gửi 0dB qua Bluetooth. Hãy thử Loa ngoài + Mic iPhone!"
                     } else {
                         mapped = "📡 Extension đã kết nối UDP OK! Đang chờ âm thanh..."
                     }

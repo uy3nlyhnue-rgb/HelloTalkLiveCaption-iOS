@@ -3,6 +3,20 @@ import AVKit
 import CoreMedia
 import CoreVideo
 
+enum CaptionDisplayMode: Int, CaseIterable {
+    case bilingual = 0
+    case vietnameseOnly = 1
+    case originalOnly = 2
+
+    var title: String {
+        switch self {
+        case .bilingual: return "Song ngữ"
+        case .vietnameseOnly: return "Chỉ Việt"
+        case .originalOnly: return "Chỉ gốc"
+        }
+    }
+}
+
 /// Layer-backed view hosting AVSampleBufferDisplayLayer for iOS Picture-in-Picture
 /// with interactive playback/skip overlay buttons right inside the floating PiP window.
 final class SampleBufferContainerView: UIView {
@@ -31,11 +45,12 @@ final class SampleBufferContainerView: UIView {
     }
 }
 
-/// Holds caption display state & renders ultra-crisp 2x Retina bitmap frames
-/// for both the in-app preview and the floating AVSampleBufferDisplayLayer PiP window.
+/// Renders HelloTalk Voice Room "CC" Live Caption cards into 2x Retina BGRA pixel buffers
+/// with true alpha transparency for floating over HelloTalk.
 final class PiPCaptionContentViewController: UIViewController {
 
     private(set) var routeBadgeText = "🎧 Sẵn sàng"
+    private(set) var sourceBadgeText = "🇺🇸 EN"
     private(set) var prevEnText = ""
     private(set) var prevViText = ""
     private(set) var activeEnText = "HelloTalk Live Caption"
@@ -44,21 +59,22 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var pttStatusText = ""
     private(set) var isPttActiveBanner = false
 
-    private(set) var isTranslateVisible = true
+    private(set) var displayMode: CaptionDisplayMode = .bilingual
+    var isTranslateVisible: Bool { displayMode != .originalOnly }
     private(set) var isPausedState = false
     private var hasPrevVi = false
     private(set) var currentThemeIndex = 0
-    private(set) var currentOpacity: CGFloat = 0.82
+    private(set) var currentOpacity: CGFloat = 0.84
     private(set) var currentSizePreset = 1
-    private(set) var currentFontSizePt: CGFloat = 18
+    private(set) var currentFontSizePt: CGFloat = 17
 
     var onStateUpdated: (() -> Void)?
 
     static func sizeForPreset(_ preset: Int) -> CGSize {
         switch preset {
-        case 0: return CGSize(width: 400, height: 156) // Nhỏ (Compact)
-        case 2: return CGSize(width: 460, height: 292) // Lớn (Expanded)
-        default: return CGSize(width: 440, height: 220) // Vừa (Default)
+        case 0: return CGSize(width: 400, height: 158) // Nhỏ
+        case 2: return CGSize(width: 460, height: 296) // Lớn
+        default: return CGSize(width: 440, height: 222) // Vừa
         }
     }
 
@@ -95,9 +111,20 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
-    func setTranslateVisible(_ visible: Bool) {
-        isTranslateVisible = visible
+    func setDisplayMode(_ mode: CaptionDisplayMode) {
+        displayMode = mode
         DispatchQueue.main.async { [weak self] in
+            self?.onStateUpdated?()
+        }
+    }
+
+    func setTranslateVisible(_ visible: Bool) {
+        setDisplayMode(visible ? .bilingual : .originalOnly)
+    }
+
+    func setSourceBadge(_ badge: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.sourceBadgeText = badge
             self?.onStateUpdated?()
         }
     }
@@ -190,7 +217,7 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
-    /// Renders the current bilingual caption layout into an IOSurface-backed BGRA CVPixelBuffer.
+    /// Renders HelloTalk-styled translucent CC card into an IOSurface-backed BGRA CVPixelBuffer.
     func renderPixelBuffer() -> CVPixelBuffer? {
         let logical = Self.sizeForPreset(currentSizePreset)
         let width = Int(logical.width * 2)
@@ -226,7 +253,6 @@ final class PiPCaptionContentViewController: UIViewController {
             return nil
         }
 
-        // Flip to UIKit top-left coordinate system and scale 2x for crisp text
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: 2.0, y: -2.0)
 
@@ -237,118 +263,144 @@ final class PiPCaptionContentViewController: UIViewController {
         ctx.clear(CGRect(origin: .zero, size: logical))
 
         let bgColor: UIColor
-        let enColor: UIColor
+        let origColor: UIColor
+        let viColor: UIColor
         switch currentThemeIndex % 4 {
-        case 1: // Netflix Yellow EN
-            bgColor = UIColor(white: 0.04, alpha: alpha)
-            enColor = UIColor(red: 255/255, green: 224/255, blue: 130/255, alpha: 1.0)
-        case 2: // Deep Navy Slate Translucent
-            bgColor = UIColor(red: 16/255, green: 26/255, blue: 38/255, alpha: alpha * 0.90)
-            enColor = .white
-        case 3: // High Contrast Charcoal
-            bgColor = UIColor(red: 8/255, green: 8/255, blue: 8/255, alpha: min(1.0, alpha + 0.12))
-            enColor = .white
-        default: // Translucent Dark Backdrop
-            bgColor = UIColor(red: 14/255, green: 16/255, blue: 20/255, alpha: alpha)
-            enColor = .white
+        case 1: // Warm Gold
+            bgColor = UIColor(red: 12/255, green: 16/255, blue: 26/255, alpha: alpha)
+            origColor = UIColor(red: 253/255, green: 224/255, blue: 71/255, alpha: 1.0)
+            viColor = UIColor(red: 226/255, green: 232/255, blue: 240/255, alpha: 1.0)
+        case 2: // Charcoal Minimal
+            bgColor = UIColor(white: 0.05, alpha: alpha)
+            origColor = .white
+            viColor = UIColor(red: 103/255, green: 232/255, blue: 249/255, alpha: 1.0)
+        case 3: // High Contrast Dark
+            bgColor = UIColor(red: 8/255, green: 11/255, blue: 18/255, alpha: min(1.0, alpha + 0.12))
+            origColor = .white
+            viColor = UIColor(red: 253/255, green: 224/255, blue: 71/255, alpha: 1.0)
+        default: // HelloTalk Voice Room Slate (#0F172A)
+            bgColor = UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: alpha)
+            origColor = .white
+            viColor = UIColor(red: 56/255, green: 189/255, blue: 248/255, alpha: 1.0)
         }
 
         bgColor.setFill()
         ctx.fill(CGRect(origin: .zero, size: logical))
 
-        let padX: CGFloat = 14
-        let contentW = logical.width - padX * 2
-        var curY: CGFloat = 8
+        // Subtle HelloTalk top blue hairline accent
+        let htBlue = UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: 0.92)
+        htBlue.setFill()
+        ctx.fill(CGRect(x: 0, y: 0, width: logical.width, height: 2))
 
-        // 1. Header Status Badge (Paused/Recording/Route)
-        let pauseTag = isPausedState ? "⏸ TẠM DỪNG • " : ""
-        let headerStr = NSAttributedString(
-            string: "\(pauseTag)\(routeBadgeText)",
+        let padX: CGFloat = 13
+        let contentW = logical.width - padX * 2
+        var curY: CGFloat = 7
+
+        // 1. HelloTalk "CC" Pill + Language Pair + Audio Telemetry
+        let ccRect = CGRect(x: padX, y: curY, width: 22, height: 15)
+        let ccPath = UIBezierPath(roundedRect: ccRect, cornerRadius: 4)
+        (isPausedState ? UIColor(red: 239/255, green: 68/255, blue: 68/255, alpha: 0.95) : htBlue).setFill()
+        ccPath.fill()
+
+        let ccStyle = NSMutableParagraphStyle()
+        ccStyle.alignment = .center
+        NSAttributedString(
+            string: isPausedState ? "⏸" : "CC",
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 9.5, weight: .heavy),
+                .foregroundColor: UIColor.white,
+                .paragraphStyle: ccStyle
+            ]
+        ).draw(in: CGRect(x: ccRect.minX, y: ccRect.minY + 1.5, width: ccRect.width, height: 13))
+
+        let statusText = "\(sourceBadgeText)⇄🇻🇳 • \(displayMode.title) • \(routeBadgeText)"
+        NSAttributedString(
+            string: statusText,
             attributes: [
                 .font: UIFont.systemFont(ofSize: 10.5, weight: .semibold),
                 .foregroundColor: isPausedState
-                    ? UIColor(red: 255/255, green: 138/255, blue: 128/255, alpha: 1.0)
-                    : UIColor(white: 0.72, alpha: 1.0)
+                    ? UIColor(red: 248/255, green: 113/255, blue: 113/255, alpha: 1.0)
+                    : UIColor(red: 148/255, green: 163/255, blue: 184/255, alpha: 1.0)
             ]
-        )
-        headerStr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-        curY += 17
+        ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: contentW - 28, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        curY += 19
 
-        // 2. Active Vietnamese Push-to-Speak Banner (if active or translated!)
+        // 2. Active Vietnamese PTT Banner OR Previous Dimmed Line
         if !pttStatusText.isEmpty {
             let bannerBg = isPttActiveBanner
-                ? UIColor(red: 198/255, green: 40/255, blue: 40/255, alpha: 0.95)
-                : UIColor(red: 46/255, green: 125/255, blue: 50/255, alpha: 0.92)
+                ? UIColor(red: 220/255, green: 38/255, blue: 38/255, alpha: 0.95)
+                : UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.92)
             let bannerRect = CGRect(x: padX, y: curY, width: contentW, height: 22)
-            let path = UIBezierPath(roundedRect: bannerRect, cornerRadius: 6)
             bannerBg.setFill()
-            path.fill()
+            UIBezierPath(roundedRect: bannerRect, cornerRadius: 6).fill()
 
-            let pttAttr = NSAttributedString(
+            NSAttributedString(
                 string: pttStatusText,
                 attributes: [
-                    .font: UIFont.systemFont(ofSize: 12, weight: .bold),
-                    .foregroundColor: UIColor(red: 255/255, green: 245/255, blue: 157/255, alpha: 1.0)
+                    .font: UIFont.systemFont(ofSize: 11.5, weight: .bold),
+                    .foregroundColor: UIColor.white
                 ]
-            )
-            pttAttr.draw(with: bannerRect.insetBy(dx: 8, dy: 3), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            ).draw(with: bannerRect.insetBy(dx: 8, dy: 3), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
             curY += 25
-        } else if !prevEnText.isEmpty && currentSizePreset >= 1 {
-            let pEnAttr = NSAttributedString(
-                string: prevEnText,
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: max(currentFontSizePt - 5, 11), weight: .regular),
-                    .foregroundColor: UIColor(white: 0.68, alpha: 1.0)
-                ]
-            )
-            pEnAttr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            curY += 17
+        } else if currentSizePreset >= 1 {
+            let prevShow = (displayMode == .vietnameseOnly) ? prevViText : prevEnText
+            if !prevShow.isEmpty {
+                NSAttributedString(
+                    string: prevShow,
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: max(currentFontSizePt - 5, 11), weight: .regular),
+                        .foregroundColor: UIColor(red: 148/255, green: 163/255, blue: 184/255, alpha: 0.90)
+                    ]
+                ).draw(with: CGRect(x: padX, y: curY, width: contentW, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                curY += 17
+            }
 
-            if isTranslateVisible && hasPrevVi && !prevViText.isEmpty && currentSizePreset == 2 {
-                let pViAttr = NSAttributedString(
-                    string: prevViText,
+            if displayMode == .bilingual && hasPrevVi && !prevViText.isEmpty && currentSizePreset == 2 {
+                NSAttributedString(
+                    string: "🇻🇳 \(prevViText)",
                     attributes: [
                         .font: UIFont.systemFont(ofSize: max(currentFontSizePt - 6, 10), weight: .regular),
-                        .foregroundColor: UIColor(red: 128/255, green: 222/255, blue: 234/255, alpha: 0.85)
+                        .foregroundColor: viColor.withAlphaComponent(0.75)
                     ]
-                )
-                pViAttr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                ).draw(with: CGRect(x: padX, y: curY, width: contentW, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
                 curY += 16
             }
         }
 
         let footerH: CGFloat = 20
-        let remainingH = max(40, logical.height - curY - footerH - 6)
-        let enBoxH = isTranslateVisible ? (remainingH * 0.48) : remainingH
+        let remainingH = max(38, logical.height - curY - footerH - 6)
 
-        // 3. Active Foreign Speech Text
-        let enAttr = NSAttributedString(
-            string: activeEnText,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: currentFontSizePt, weight: .bold),
-                .foregroundColor: enColor
-            ]
-        )
-        let enBound = enAttr.boundingRect(with: CGSize(width: contentW, height: enBoxH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-        enAttr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: min(enBoxH, ceil(enBound.height) + 2)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-        curY += min(enBoxH, ceil(enBound.height) + 4) + 2
-
-        // 4. Active Vietnamese Translation
-        if isTranslateVisible && !activeViText.isEmpty {
-            let viAvail = max(18, logical.height - curY - footerH - 4)
-            let viAttr = NSAttributedString(
-                string: activeViText,
+        // 3. Active Lines formatted cleanly by Display Mode
+        if displayMode != .vietnameseOnly {
+            let enBoxH = (displayMode == .bilingual) ? (remainingH * 0.48) : remainingH
+            let enAttr = NSAttributedString(
+                string: activeEnText,
                 attributes: [
-                    .font: UIFont.systemFont(ofSize: max(currentFontSizePt - 2, 12), weight: .medium),
-                    .foregroundColor: UIColor(red: 77/255, green: 208/255, blue: 225/255, alpha: 1.0)
+                    .font: UIFont.systemFont(ofSize: currentFontSizePt, weight: .bold),
+                    .foregroundColor: origColor
+                ]
+            )
+            let enBound = enAttr.boundingRect(with: CGSize(width: contentW, height: enBoxH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            enAttr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: min(enBoxH, ceil(enBound.height) + 2)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            curY += min(enBoxH, ceil(enBound.height) + 4) + 2
+        }
+
+        if displayMode != .originalOnly && !activeViText.isEmpty {
+            let viAvail = max(18, logical.height - curY - footerH - 4)
+            let viSize = (displayMode == .vietnameseOnly) ? currentFontSizePt : max(currentFontSizePt - 1.5, 12)
+            let viAttr = NSAttributedString(
+                string: "🇻🇳 \(activeViText)",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: viSize, weight: .semibold),
+                    .foregroundColor: viColor
                 ]
             )
             viAttr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: viAvail), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
 
-        // 5. Interactive PiP Button Legend Bar (Aligned with Apple's 3 PiP overlay buttons: ↺15 | ▶/⏸ | ↻15)
+        // 4. Interactive 3-Button Footer Bar (Aligned with Apple PiP overlay controls)
         let legendRect = CGRect(x: 0, y: logical.height - footerH, width: logical.width, height: footerH)
-        UIColor(white: 0.0, alpha: 0.55).setFill()
+        UIColor(red: 10/255, green: 15/255, blue: 28/255, alpha: min(0.88, alpha + 0.1)).setFill()
         ctx.fill(legendRect)
 
         let pStyle = NSMutableParagraphStyle()
@@ -356,17 +408,16 @@ final class PiPCaptionContentViewController: UIViewController {
         let legendStr = isPttActiveBanner
             ? "↺15 Làm mới Mic   •   ▶/⏸ Dừng dịch   •   ↻15 ⏹ DỊCH NGAY"
             : "↺15 Làm mới Mic   •   ▶/⏸ Dừng dịch   •   ↻15 🎙 Nói Việt"
-        let legendAttr = NSAttributedString(
+        NSAttributedString(
             string: legendStr,
             attributes: [
                 .font: UIFont.systemFont(ofSize: 10.5, weight: .bold),
                 .foregroundColor: isPttActiveBanner
-                    ? UIColor(red: 255/255, green: 138/255, blue: 128/255, alpha: 1.0)
-                    : UIColor(red: 255/255, green: 224/255, blue: 130/255, alpha: 0.95),
+                    ? UIColor(red: 248/255, green: 113/255, blue: 113/255, alpha: 1.0)
+                    : UIColor(red: 125/255, green: 211/255, blue: 252/255, alpha: 0.95),
                 .paragraphStyle: pStyle
             ]
-        )
-        legendAttr.draw(with: legendRect.insetBy(dx: 8, dy: 3), options: [.usesLineFragmentOrigin], context: nil)
+        ).draw(with: legendRect.insetBy(dx: 8, dy: 3), options: [.usesLineFragmentOrigin], context: nil)
 
         return pb
     }

@@ -22,6 +22,11 @@
 	<string>2</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Truyền luồng âm thanh nội bộ về ứng dụng chính HelloTalk Live Caption.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_htcaption._tcp</string>
+		<string>_htcaption._udp</string>
+	</array>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>
