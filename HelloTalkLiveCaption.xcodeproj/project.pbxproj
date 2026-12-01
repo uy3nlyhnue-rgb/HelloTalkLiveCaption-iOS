@@ -17,10 +17,24 @@
 		110008 /* AVKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100008 /* AVKit.framework */; };
 		110009 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100009 /* AVFoundation.framework */; };
 		110010 /* Speech.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100010 /* Speech.framework */; };
+		110011 /* SmartSentenceSegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100012 /* SmartSentenceSegmenter.swift */; };
+		110012 /* QuickReplyGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100013 /* QuickReplyGenerator.swift */; };
+		110013 /* CaptionLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100014 /* CaptionLogicTests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		500005 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 500002 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 400001;
+			remoteInfo = HelloTalkLiveCaption;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		000001 /* HelloTalkLiveCaption.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HelloTalkLiveCaption.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000002 /* HelloTalkLiveCaptionTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HelloTalkLiveCaptionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		100001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		100002 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		100003 /* SpeechManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechManager.swift; sourceTree = "<group>"; };
@@ -32,6 +46,9 @@
 		100009 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		100010 /* Speech.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Speech.framework; path = System/Library/Frameworks/Speech.framework; sourceTree = SDKROOT; };
 		100011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		100012 /* SmartSentenceSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartSentenceSegmenter.swift; sourceTree = "<group>"; };
+		100013 /* QuickReplyGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickReplyGenerator.swift; sourceTree = "<group>"; };
+		100014 /* CaptionLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptionLogicTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -45,6 +62,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		200004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -52,6 +76,7 @@
 			isa = PBXGroup;
 			children = (
 				300002 /* HelloTalkLiveCaption */,
+				300008 /* HelloTalkLiveCaptionTests */,
 				300003 /* Frameworks */,
 				300004 /* Products */,
 			);
@@ -85,6 +110,7 @@
 			isa = PBXGroup;
 			children = (
 				000001 /* HelloTalkLiveCaption.app */,
+				000002 /* HelloTalkLiveCaptionTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -94,6 +120,8 @@
 			children = (
 				100003 /* SpeechManager.swift */,
 				100004 /* TranslationManager.swift */,
+				100012 /* SmartSentenceSegmenter.swift */,
+				100013 /* QuickReplyGenerator.swift */,
 			);
 			path = Managers;
 			sourceTree = "<group>";
@@ -112,6 +140,14 @@
 				100006 /* MainViewController.swift */,
 			);
 			path = UI;
+			sourceTree = "<group>";
+		};
+		300008 /* HelloTalkLiveCaptionTests */ = {
+			isa = PBXGroup;
+			children = (
+				100014 /* CaptionLogicTests.swift */,
+			);
+			path = HelloTalkLiveCaptionTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -134,6 +170,24 @@
 			productReference = 000001 /* HelloTalkLiveCaption.app */;
 			productType = "com.apple.product-type.application";
 		};
+		400002 /* HelloTalkLiveCaptionTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 500006 /* Build configuration list for PBXNativeTarget "HelloTalkLiveCaptionTests" */;
+			buildPhases = (
+				200005 /* Sources */,
+				200004 /* Frameworks */,
+				200006 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				500004 /* PBXTargetDependency */,
+			);
+			name = HelloTalkLiveCaptionTests;
+			productName = HelloTalkLiveCaptionTests;
+			productReference = 000002 /* HelloTalkLiveCaptionTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -146,6 +200,10 @@
 				TargetAttributes = {
 					400001 = {
 						CreatedOnToolsVersion = 15.0;
+					};
+					400002 = {
+						CreatedOnToolsVersion = 15.0;
+						TestTargetID = 400001;
 					};
 				};
 			};
@@ -163,6 +221,7 @@
 			projectRoot = "";
 			targets = (
 				400001 /* HelloTalkLiveCaption */,
+				400002 /* HelloTalkLiveCaptionTests */,
 			);
 		};
 /* End PBXProject section */
@@ -173,6 +232,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				110007 /* LaunchScreen.storyboard in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		200006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -189,10 +255,28 @@
 				110004 /* TranslationManager.swift in Sources */,
 				110005 /* PiPCaptionViewController.swift in Sources */,
 				110006 /* MainViewController.swift in Sources */,
+				110011 /* SmartSentenceSegmenter.swift in Sources */,
+				110012 /* QuickReplyGenerator.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		200005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				110013 /* CaptionLogicTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		500004 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 400001 /* HelloTalkLiveCaption */;
+			targetProxy = 500005 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		600001 /* Debug */ = {
@@ -258,7 +342,6 @@
 		600003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGNING_ALLOWED = NO;
 				INFOPLIST_FILE = HelloTalkLiveCaption/Info.plist;
@@ -277,7 +360,6 @@
 		600004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGNING_ALLOWED = NO;
 				INFOPLIST_FILE = HelloTalkLiveCaption/Info.plist;
@@ -290,6 +372,36 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1";
+			};
+			name = Release;
+		};
+		600005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hellotalk.livecaption.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HelloTalkLiveCaption.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/HelloTalkLiveCaption";
+			};
+			name = Debug;
+		};
+		600006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hellotalk.livecaption.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HelloTalkLiveCaption.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/HelloTalkLiveCaption";
 			};
 			name = Release;
 		};
@@ -310,6 +422,15 @@
 			buildConfigurations = (
 				600001 /* Debug */,
 				600002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		500006 /* Build configuration list for PBXNativeTarget "HelloTalkLiveCaptionTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				600005 /* Debug */,
+				600006 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

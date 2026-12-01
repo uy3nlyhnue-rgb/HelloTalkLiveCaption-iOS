@@ -1,0 +1,37 @@
+import XCTest
+@testable import HelloTalkLiveCaption
+
+final class CaptionLogicTests: XCTestCase {
+
+    func testQuestionFormattingAndPronounFix() {
+        let seg = SmartSentenceSegmenter()
+        XCTAssertEqual(seg.formatSentence("where do you live", isFinal: true), "Where do you live?")
+        XCTAssertEqual(seg.formatSentence("i'm from vietnam", isFinal: true), "I'm from vietnam.")
+        XCTAssertEqual(seg.formatSentence("you know what i mean right", isFinal: true), "You know what I mean right?")
+    }
+
+    func testFillerWordCleanup() {
+        let seg = SmartSentenceSegmenter()
+        let cleaned = seg.cleanFillers("um hello uh everyone the the weather is nice", enabled: true)
+        XCTAssertEqual(cleaned, "hello everyone the weather is nice")
+    }
+
+    func testLongClauseSplittingAtConnector() {
+        let seg = SmartSentenceSegmenter()
+        var committed: [String] = []
+        seg.onSentenceCommitted = { committed.append($0) }
+
+        let longUtterance = "i wanted to join the voice room earlier but my internet connection was slow"
+        seg.onPartial(longUtterance, filterFillers: true)
+
+        XCTAssertEqual(committed.count, 1)
+        XCTAssertEqual(committed.first, "I wanted to join the voice room earlier.")
+    }
+
+    func testQuickReplyIntentMatching() {
+        let replies = QuickReplyGenerator.shared.matchOfflineReplies("Can you hear me clearly?")
+        XCTAssertFalse(replies.isEmpty)
+        XCTAssertTrue(replies.first?.english.contains("loud and clear") == true)
+        XCTAssertFalse(replies.first?.vietnamese.isEmpty == true)
+    }
+}
