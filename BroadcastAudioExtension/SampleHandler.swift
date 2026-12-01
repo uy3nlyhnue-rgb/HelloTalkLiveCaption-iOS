@@ -3,7 +3,7 @@ import CoreMedia
 import AVFoundation
 import Darwin
 
-/// Captures internal iOS app audio (YouTube, HelloTalk Voice Room VoIP) via ReplayKit
+/// Captures internal iOS app audio (HelloTalk Voice Room VoIP) via ReplayKit
 /// while keeping Bluetooth earbuds (Soundcore R50i NC) in full A2DP Stereo output.
 /// Handles Float32, Int16 (LE & BE), and Int32 PCM formats across all sample rates (8k..48k),
 /// resamples to 16kHz Mono Int16 PCM, and streams over localhost UDP 127.0.0.1:49210.

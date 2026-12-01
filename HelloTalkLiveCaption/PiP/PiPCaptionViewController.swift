@@ -13,6 +13,22 @@ final class SampleBufferContainerView: UIView {
     var displayLayer: AVSampleBufferDisplayLayer {
         return layer as! AVSampleBufferDisplayLayer
     }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        displayLayer.backgroundColor = UIColor.clear.cgColor
+        displayLayer.isOpaque = false
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        backgroundColor = .clear
+        isOpaque = false
+        displayLayer.backgroundColor = UIColor.clear.cgColor
+        displayLayer.isOpaque = false
+    }
 }
 
 /// Holds caption display state & renders ultra-crisp 2x Retina bitmap frames
@@ -217,22 +233,23 @@ final class PiPCaptionContentViewController: UIViewController {
         UIGraphicsPushContext(ctx)
         defer { UIGraphicsPopContext() }
 
-        let brightness = Self.clampOpacity(currentOpacity)
+        let alpha = Self.clampOpacity(currentOpacity)
+        ctx.clear(CGRect(origin: .zero, size: logical))
+
         let bgColor: UIColor
         let enColor: UIColor
         switch currentThemeIndex % 4 {
         case 1: // Netflix Yellow EN
-            bgColor = UIColor(white: max(0.03, 0.22 * (1.0 - brightness)), alpha: 1.0)
+            bgColor = UIColor(white: 0.04, alpha: alpha)
             enColor = UIColor(red: 255/255, green: 224/255, blue: 130/255, alpha: 1.0)
-        case 2: // Deep Navy Slate
-            bgColor = UIColor(red: 16/255, green: 26/255, blue: 38/255, alpha: 1.0)
+        case 2: // Deep Navy Slate Translucent
+            bgColor = UIColor(red: 16/255, green: 26/255, blue: 38/255, alpha: alpha * 0.90)
             enColor = .white
-        case 3: // High Contrast Black
-            bgColor = UIColor(red: 8/255, green: 8/255, blue: 8/255, alpha: 1.0)
+        case 3: // High Contrast Charcoal
+            bgColor = UIColor(red: 8/255, green: 8/255, blue: 8/255, alpha: min(1.0, alpha + 0.12))
             enColor = .white
-        default: // Dark Charcoal scaled by opacity/darkness slider
-            let shade = max(0.04, 0.24 * (1.0 - brightness))
-            bgColor = UIColor(red: shade, green: shade + 0.02, blue: shade + 0.04, alpha: 1.0)
+        default: // Translucent Dark Backdrop
+            bgColor = UIColor(red: 14/255, green: 16/255, blue: 20/255, alpha: alpha)
             enColor = .white
         }
 

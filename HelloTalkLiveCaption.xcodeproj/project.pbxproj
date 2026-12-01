@@ -26,9 +26,6 @@
 		110017 /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100017 /* ReplayKit.framework */; };
 		110018 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100018 /* SampleHandler.swift */; };
 		110019 /* BroadcastAudioExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000003 /* BroadcastAudioExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		110020 /* YouTubeTranscriptFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100020 /* YouTubeTranscriptFetcher.swift */; };
-		110021 /* YouTubeBilingualViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100021 /* YouTubeBilingualViewController.swift */; };
-		110022 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 100022 /* WebKit.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -85,9 +82,6 @@
 		100017 /* ReplayKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ReplayKit.framework; path = System/Library/Frameworks/ReplayKit.framework; sourceTree = SDKROOT; };
 		100018 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		100019 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		100020 /* YouTubeTranscriptFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeTranscriptFetcher.swift; sourceTree = "<group>"; };
-		100021 /* YouTubeBilingualViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouTubeBilingualViewController.swift; sourceTree = "<group>"; };
-		100022 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -99,7 +93,6 @@
 				110009 /* AVFoundation.framework in Frameworks */,
 				110010 /* Speech.framework in Frameworks */,
 				110016 /* ReplayKit.framework in Frameworks */,
-				110022 /* WebKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -153,7 +146,6 @@
 				100009 /* AVFoundation.framework */,
 				100010 /* Speech.framework */,
 				100017 /* ReplayKit.framework */,
-				100022 /* WebKit.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -176,7 +168,6 @@
 				100012 /* SmartSentenceSegmenter.swift */,
 				100013 /* QuickReplyGenerator.swift */,
 				100015 /* VocabularyStore.swift */,
-				100020 /* YouTubeTranscriptFetcher.swift */,
 			);
 			path = Managers;
 			sourceTree = "<group>";
@@ -194,7 +185,6 @@
 			children = (
 				100006 /* MainViewController.swift */,
 				100016 /* VocabularyViewController.swift */,
-				100021 /* YouTubeBilingualViewController.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -355,8 +345,6 @@
 				110012 /* QuickReplyGenerator.swift in Sources */,
 				110014 /* VocabularyStore.swift in Sources */,
 				110015 /* VocabularyViewController.swift in Sources */,
-				110020 /* YouTubeTranscriptFetcher.swift in Sources */,
-				110021 /* YouTubeBilingualViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

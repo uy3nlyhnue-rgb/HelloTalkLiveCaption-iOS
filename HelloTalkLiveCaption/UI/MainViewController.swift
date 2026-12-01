@@ -66,17 +66,6 @@ final class MainViewController: UIViewController {
         return b
     }()
 
-    private let youtubeButton: UIButton = {
-        let b = UIButton(type: .system)
-        b.setTitle("📺 YT", for: .normal)
-        b.setTitleColor(.white, for: .normal)
-        b.backgroundColor = UIColor(red: 211/255, green: 47/255, blue: 47/255, alpha: 1.0)
-        b.layer.cornerRadius = 8
-        b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 7, bottom: 4, right: 7)
-        b.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .bold)
-        return b
-    }()
-
     private let vocabButton: UIButton = {
         let b = UIButton(type: .system)
         b.setTitle("📚 Từ", for: .normal)
@@ -470,7 +459,6 @@ final class MainViewController: UIViewController {
     private func setupLayout() {
         headerStack.addArrangedSubview(titleLabel)
         headerStack.addArrangedSubview(langButton)
-        headerStack.addArrangedSubview(youtubeButton)
         headerStack.addArrangedSubview(vocabButton)
         headerStack.addArrangedSubview(apiKeyButton)
         headerStack.addArrangedSubview(helpButton)
@@ -480,7 +468,7 @@ final class MainViewController: UIViewController {
             broadcastPicker.preferredExtension = extId
             broadcastHintLabel.text = "✓ B1: Bấm 'Bắt Đầu Live (PiP)' trước → B2: Bấm 'Bật Truyền Phát'!"
         } else {
-            broadcastHintLabel.text = "⚠ Không thấy Broadcast Extension (hãy dùng nút '📺 YouTube' trên góc phải cho tai nghe Bluetooth!)."
+            broadcastHintLabel.text = "⚠ Không thấy Broadcast Extension (hãy kiểm tra lại bản cài đặt IPA)."
             broadcastHintLabel.textColor = UIColor(red: 255/255, green: 138/255, blue: 128/255, alpha: 1.0)
         }
 
@@ -625,7 +613,6 @@ final class MainViewController: UIViewController {
         }
 
         langButton.addTarget(self, action: #selector(onLangTapped), for: .touchUpInside)
-        youtubeButton.addTarget(self, action: #selector(onYouTubeTapped), for: .touchUpInside)
         vocabButton.addTarget(self, action: #selector(onVocabTapped), for: .touchUpInside)
         apiKeyButton.addTarget(self, action: #selector(onApiKeyTapped), for: .touchUpInside)
         helpButton.addTarget(self, action: #selector(onHelpTapped), for: .touchUpInside)
@@ -776,7 +763,7 @@ final class MainViewController: UIViewController {
     }
 
     @objc private func onLangTapped() {
-        let sheet = UIAlertController(title: "Ngôn ngữ người nói", message: "Chọn ngôn ngữ bạn đang nghe trên HelloTalk / YouTube:", preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: "Ngôn ngữ người nói", message: "Chọn ngôn ngữ bạn đang nghe trên HelloTalk:", preferredStyle: .actionSheet)
         let current = SpeechManager.shared.sourceLanguage
         for lang in SourceLanguage.allCases {
             let mark = (lang == current) ? "✓ " : ""
@@ -875,14 +862,6 @@ final class MainViewController: UIViewController {
         renderTranscriptHistory()
         PiPManager.shared.contentVC.resetDisplay()
         wordTooltipBar.isHidden = true
-    }
-
-    @objc private func onYouTubeTapped() {
-        let vc = UINavigationController(rootViewController: YouTubeBilingualViewController())
-        vc.navigationBar.barStyle = .black
-        vc.navigationBar.tintColor = .white
-        vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: true)
     }
 
     @objc private func onVocabTapped() {

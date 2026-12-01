@@ -7,7 +7,7 @@ import Network
 enum AudioInputMode: Int, CaseIterable {
     case speakerA2DP = 0       // Mic iPhone + Giữ Bluetooth A2DP Stereo (không làm rè Soundcore R50i NC)
     case bluetoothHfpMic = 1   // Mic tai nghe Soundcore R50i NC (khi đàm thoại HelloTalk)
-    case broadcastInternal = 2 // Thu âm thanh nội bộ YouTube/HelloTalk qua ReplayKit (tai nghe kín)
+    case broadcastInternal = 2 // Thu âm thanh nội bộ HelloTalk qua ReplayKit (tai nghe kín)
 
     var title: String {
         switch self {
@@ -763,7 +763,7 @@ final class SpeechManager: NSObject {
                     } else if cfName.hasSuffix("audio.active") {
                         mapped = "✓ Extension đã thu âm thanh nội bộ (.audioApp)!"
                     } else if cfName.hasSuffix("audio.silent") {
-                        mapped = "⚠ Extension chạy nhưng HelloTalk VoIP đang khóa âm thanh Bluetooth (0dB). Thử loa ngoài + Mic iPhone hoặc YouTube!"
+                        mapped = "⚠ Extension chạy nhưng HelloTalk VoIP đang khóa âm thanh Bluetooth (0dB). Thử loa ngoài + Mic iPhone!"
                     } else {
                         mapped = "📡 Extension đã kết nối UDP OK! Đang chờ âm thanh..."
                     }
