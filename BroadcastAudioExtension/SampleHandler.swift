@@ -1,10 +1,12 @@
 import ReplayKit
 import CoreMedia
+import AVFoundation
 import Darwin
 
-/// Captures internal iOS app audio (YouTube, HelloTalk Voice Room) via ReplayKit
-/// while keeping Bluetooth earbuds (Soundcore R50i NC) in full A2DP Stereo output,
-/// downsamples to 16kHz Mono Int16 PCM, and streams packets to localhost UDP 127.0.0.1:49210.
+/// Captures internal iOS app audio (YouTube, HelloTalk Voice Room VoIP) via ReplayKit
+/// while keeping Bluetooth earbuds (Soundcore R50i NC) in full A2DP Stereo output.
+/// Handles Float32, Int16 (LE & BE), and Int32 PCM formats across all sample rates (8k..48k),
+/// resamples to 16kHz Mono Int16 PCM, and streams over localhost UDP 127.0.0.1:49210.
 final class SampleHandler: RPBroadcastSampleHandler {
 
     private let udpPort: UInt16 = 49210
@@ -26,8 +28,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
-        // Capture internal system/app audio ONLY (YouTube / HelloTalk Voice Room).
-        // Deliberately ignore .video and .audioMic to keep CPU ultra-low and avoid mic echo.
         guard sampleBufferType == .audioApp else { return }
         guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
               let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else { return }
@@ -37,6 +37,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let channels = max(1, Int(asbd.mChannelsPerFrame))
         let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
         let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
+        let isBigEndian = (asbd.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0
         let bits = Int(asbd.mBitsPerChannel)
 
         var blockBuffer: CMBlockBuffer?
@@ -61,15 +62,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard let firstBuf = buffers.first, let rawData = firstBuf.mData, firstBuf.mDataByteSize > 0 else { return }
 
         let bytesPerSample = max(1, bits / 8)
-        let frameCount: Int
-        if isNonInterleaved {
-            frameCount = Int(firstBuf.mDataByteSize) / bytesPerSample
-        } else {
-            frameCount = Int(firstBuf.mDataByteSize) / (bytesPerSample * channels)
-        }
+        let frameCount: Int = isNonInterleaved
+            ? Int(firstBuf.mDataByteSize) / bytesPerSample
+            : Int(firstBuf.mDataByteSize) / (bytesPerSample * channels)
         guard frameCount > 0 else { return }
 
-        // Downsample directly to 16kHz Mono Int16 PCM
         let step = sampleRate / 16000.0
         var outSamples: [Int16] = []
         outSamples.reserveCapacity(Int(Double(frameCount) / step) + 4)
@@ -96,13 +93,31 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 }
                 let scaled = max(-32767.0, min(32767.0, monoFloat * 32767.0))
                 outSamples.append(Int16(scaled))
+            } else if !isFloat && bits == 32 {
+                var sum: Int64 = 0
+                if isNonInterleaved {
+                    for ch in 0..<buffers.count {
+                        if let ptr = buffers[ch].mData?.assumingMemoryBound(to: Int32.self) {
+                            let s = isBigEndian ? Int32(bigEndian: ptr[idx]) : ptr[idx]
+                            sum += Int64(s >> 16)
+                        }
+                    }
+                    outSamples.append(Int16(max(-32767, min(32767, sum / Int64(max(1, buffers.count))))))
+                } else {
+                    let ptr = rawData.assumingMemoryBound(to: Int32.self)
+                    for ch in 0..<channels {
+                        let raw = ptr[idx * channels + ch]
+                        let s = isBigEndian ? Int32(bigEndian: raw) : raw
+                        sum += Int64(s >> 16)
+                    }
+                    outSamples.append(Int16(max(-32767, min(32767, sum / Int64(channels)))))
+                }
             } else if !isFloat && bits == 16 {
                 var sum: Int32 = 0
                 if isNonInterleaved {
                     for ch in 0..<buffers.count {
                         if let ptr = buffers[ch].mData?.assumingMemoryBound(to: Int16.self) {
-                            let s = ptr[idx]
-                            let val = (asbd.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0 ? Int16(bigEndian: s) : s
+                            let val = isBigEndian ? Int16(bigEndian: ptr[idx]) : ptr[idx]
                             sum += Int32(val)
                         }
                     }
@@ -111,7 +126,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     let ptr = rawData.assumingMemoryBound(to: Int16.self)
                     for ch in 0..<channels {
                         let s = ptr[idx * channels + ch]
-                        let val = (asbd.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0 ? Int16(bigEndian: s) : s
+                        let val = isBigEndian ? Int16(bigEndian: s) : s
                         sum += Int32(val)
                     }
                     outSamples.append(Int16(sum / Int32(channels)))
@@ -140,7 +155,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     private func sendUdpPcm(samples: [Int16]) {
         guard sockFd >= 0 else { return }
-        // Split into <= 1024-sample (~2KB) UDP datagrams so loopback never drops MTU packets
         let maxChunk = 1024
         var offset = 0
         while offset < samples.count {

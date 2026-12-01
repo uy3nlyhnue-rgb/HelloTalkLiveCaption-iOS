@@ -19,6 +19,8 @@ final class MainViewController: UIViewController {
     private var isFilterFillers = true
     private var themeIndex = 0
     private var fontSizePt: CGFloat = 18
+    private var pipSizePreset = 1
+    private var pipOpacity: CGFloat = 0.78
 
     private var speakerParity = false
     private var pendingTurnBreak = false
@@ -219,6 +221,43 @@ final class MainViewController: UIViewController {
         return sl
     }()
 
+    // PiP Window Size & Opacity Row
+    private let pipCustomizeRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 6
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let pipSizeSegment: UISegmentedControl = {
+        let sc = UISegmentedControl(items: ["Nhỏ", "Vừa", "Lớn"])
+        sc.selectedSegmentIndex = 1
+        sc.backgroundColor = UIColor(white: 0.16, alpha: 1.0)
+        sc.selectedSegmentTintColor = UIColor(red: 77/255, green: 208/255, blue: 225/255, alpha: 1.0)
+        sc.setTitleTextAttributes([.foregroundColor: UIColor.lightGray, .font: UIFont.systemFont(ofSize: 11, weight: .medium)], for: .normal)
+        sc.setTitleTextAttributes([.foregroundColor: UIColor.black, .font: UIFont.systemFont(ofSize: 11, weight: .bold)], for: .selected)
+        return sc
+    }()
+
+    private let opacityLabel: UILabel = {
+        let l = UILabel()
+        l.text = "Mờ: 78%"
+        l.textColor = UIColor(white: 0.85, alpha: 1.0)
+        l.font = UIFont.systemFont(ofSize: 11, weight: .medium)
+        return l
+    }()
+
+    private let opacitySlider: UISlider = {
+        let sl = UISlider()
+        sl.minimumValue = 0.20
+        sl.maximumValue = 1.0
+        sl.value = 0.78
+        sl.tintColor = UIColor(red: 255/255, green: 215/255, blue: 64/255, alpha: 1.0)
+        return sl
+    }()
+
     // Tap-Word Lookup Tooltip Banner
     private let wordTooltipBar: UIStackView = {
         let s = UIStackView()
@@ -368,6 +407,14 @@ final class MainViewController: UIViewController {
         fontLabel.text = "Cỡ chữ: \(Int(fontSizePt))pt"
 
         themeIndex = ud.integer(forKey: "pip_theme_idx")
+        pipSizePreset = ud.object(forKey: "pip_size_preset") as? Int ?? 1
+        pipSizeSegment.selectedSegmentIndex = min(max(pipSizePreset, 0), 2)
+
+        let savedOpacity = ud.object(forKey: "pip_opacity") as? Double ?? 0.78
+        pipOpacity = PiPCaptionContentViewController.clampOpacity(CGFloat(savedOpacity))
+        opacitySlider.value = Float(pipOpacity)
+        opacityLabel.text = "Mờ: \(Int(round(pipOpacity * 100)))%"
+
         isTranslateVisible = ud.object(forKey: "vi_visible") as? Bool ?? true
         isFilterFillers = ud.object(forKey: "filter_fillers") as? Bool ?? true
 
@@ -377,6 +424,8 @@ final class MainViewController: UIViewController {
         broadcastRow.isHidden = (savedMode != .broadcastInternal)
 
         PiPManager.shared.contentVC.applyFontSize(fontSizePt)
+        PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
+        PiPManager.shared.contentVC.applyOpacity(pipOpacity)
         PiPManager.shared.contentVC.applyTheme(themeIndex)
         PiPManager.shared.contentVC.setTranslateVisible(isTranslateVisible)
         refreshControlStripUI()
@@ -426,6 +475,11 @@ final class MainViewController: UIViewController {
         fontSliderRow.addArrangedSubview(fontLabel)
         fontSliderRow.addArrangedSubview(fontSlider)
 
+        pipCustomizeRow.addArrangedSubview(pipSizeSegment)
+        pipCustomizeRow.addArrangedSubview(opacityLabel)
+        pipCustomizeRow.addArrangedSubview(opacitySlider)
+        pipSizeSegment.widthAnchor.constraint(equalToConstant: 144).isActive = true
+
         wordTooltipBar.addArrangedSubview(wordTooltipLabel)
         wordTooltipBar.addArrangedSubview(btnSpeakWord)
         wordTooltipBar.addArrangedSubview(btnSaveWord)
@@ -434,7 +488,7 @@ final class MainViewController: UIViewController {
         actionRow.addArrangedSubview(toggleButton)
         actionRow.addArrangedSubview(pttButton)
 
-        [headerStack, previewContainer, audioModeSegment, signalMeterRow, broadcastRow, controlStrip, fontSliderRow, wordTooltipBar, transcriptScroll, quickReplyScroll, pttBannerLabel, actionRow].forEach {
+        [headerStack, previewContainer, audioModeSegment, signalMeterRow, broadcastRow, controlStrip, fontSliderRow, pipCustomizeRow, wordTooltipBar, transcriptScroll, quickReplyScroll, pttBannerLabel, actionRow].forEach {
             view.addSubview($0)
         }
 
@@ -481,7 +535,12 @@ final class MainViewController: UIViewController {
             fontSliderRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             fontSliderRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
-            wordTooltipBar.topAnchor.constraint(equalTo: fontSliderRow.bottomAnchor, constant: 6),
+            pipCustomizeRow.topAnchor.constraint(equalTo: fontSliderRow.bottomAnchor, constant: 5),
+            pipCustomizeRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            pipCustomizeRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            pipCustomizeRow.heightAnchor.constraint(equalToConstant: 28),
+
+            wordTooltipBar.topAnchor.constraint(equalTo: pipCustomizeRow.bottomAnchor, constant: 6),
             wordTooltipBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             wordTooltipBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
@@ -525,6 +584,8 @@ final class MainViewController: UIViewController {
         apiKeyButton.addTarget(self, action: #selector(onApiKeyTapped), for: .touchUpInside)
         audioModeSegment.addTarget(self, action: #selector(onAudioModeChanged), for: .valueChanged)
         fontSlider.addTarget(self, action: #selector(onFontChanged), for: .valueChanged)
+        pipSizeSegment.addTarget(self, action: #selector(onPipSizeChanged), for: .valueChanged)
+        opacitySlider.addTarget(self, action: #selector(onOpacityChanged), for: .valueChanged)
 
         btnToggleVi.addTarget(self, action: #selector(onToggleViTapped), for: .touchUpInside)
         btnTheme.addTarget(self, action: #selector(onThemeTapped), for: .touchUpInside)
@@ -905,6 +966,19 @@ final class MainViewController: UIViewController {
         fontLabel.text = "Cỡ chữ: \(Int(fontSizePt))pt"
         UserDefaults.standard.set(Double(fontSizePt), forKey: "pip_font_pt")
         PiPManager.shared.contentVC.applyFontSize(fontSizePt)
+    }
+
+    @objc private func onPipSizeChanged() {
+        pipSizePreset = pipSizeSegment.selectedSegmentIndex
+        UserDefaults.standard.set(pipSizePreset, forKey: "pip_size_preset")
+        PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
+    }
+
+    @objc private func onOpacityChanged() {
+        pipOpacity = PiPCaptionContentViewController.clampOpacity(CGFloat(opacitySlider.value))
+        opacityLabel.text = "Mờ: \(Int(round(pipOpacity * 100)))%"
+        UserDefaults.standard.set(Double(pipOpacity), forKey: "pip_opacity")
+        PiPManager.shared.contentVC.applyOpacity(pipOpacity)
     }
 
     @objc private func onApiKeyTapped() {

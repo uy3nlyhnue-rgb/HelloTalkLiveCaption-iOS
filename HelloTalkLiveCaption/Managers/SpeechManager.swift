@@ -51,6 +51,10 @@ final class SpeechManager: NSObject {
     private var nativeConverter: AVAudioConverter?
     private var nativeTargetFormat: AVAudioFormat?
 
+    // Silent keep-alive audio player so iOS never suspends the app/PiP when user switches to HelloTalk Voice Room
+    private var silentKeepAlivePlayer: AVAudioPlayer?
+    private let audioLock = NSLock()
+
     var onPartialSpeech: ((String) -> Void)?
     var onFinalSpeech: ((String) -> Void)?
     var onSpeakerTurnPause: (() -> Void)?
@@ -65,6 +69,7 @@ final class SpeechManager: NSObject {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(handleAudioInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleRouteChange(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleSecondaryAudioHint(_:)), name: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil)
         registerDarwinBroadcastObservers()
     }
 
@@ -123,8 +128,10 @@ final class SpeechManager: NSObject {
         beginRecognitionTask(forVietnamese: false)
 
         if inputMode == .broadcastInternal {
+            startSilentKeepAlive()
             startUdpBroadcastReceiver()
         } else {
+            stopSilentKeepAlive()
             try startAudioEngineCapture()
         }
     }
@@ -135,16 +142,66 @@ final class SpeechManager: NSObject {
         isListening = false
         isPaused = false
         isVietnamesePttActive = false
-        broadcastPacketsReceived = 0
 
+        audioLock.lock()
+        broadcastPacketsReceived = 0
         activeTask?.cancel()
         activeTask = nil
         activeRequest?.endAudio()
         activeRequest = nil
+        nativeConverter = nil
+        nativeTargetFormat = nil
+        audioLock.unlock()
 
         stopAudioEngineCapture()
         stopUdpBroadcastReceiver()
+        stopSilentKeepAlive()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    /// Generates an inaudible 1-second zero-amplitude WAV in memory and loops it with `.mixWithOthers`
+    /// so iOS never suspends HT LiveCaption or its UDP Broadcast listener while HelloTalk is in foreground!
+    private func startSilentKeepAlive() {
+        guard silentKeepAlivePlayer?.isPlaying != true else { return }
+        let sampleRate: UInt32 = 8000
+        let numSamples: UInt32 = 8000
+        let dataSize = numSamples * 2
+        var wav = Data()
+        wav.append("RIFF".data(using: .ascii)!)
+        var chunkSize = UInt32(36 + dataSize).littleEndian
+        wav.append(Data(bytes: &chunkSize, count: 4))
+        wav.append("WAVEfmt ".data(using: .ascii)!)
+        var subchunk1 = UInt32(16).littleEndian
+        wav.append(Data(bytes: &subchunk1, count: 4))
+        var audioFmt = UInt16(1).littleEndian
+        wav.append(Data(bytes: &audioFmt, count: 2))
+        var channels = UInt16(1).littleEndian
+        wav.append(Data(bytes: &channels, count: 2))
+        var rate = sampleRate.littleEndian
+        wav.append(Data(bytes: &rate, count: 4))
+        var byteRate = (sampleRate * 2).littleEndian
+        wav.append(Data(bytes: &byteRate, count: 4))
+        var blockAlign = UInt16(2).littleEndian
+        wav.append(Data(bytes: &blockAlign, count: 2))
+        var bitsPerSample = UInt16(16).littleEndian
+        wav.append(Data(bytes: &bitsPerSample, count: 2))
+        wav.append("data".data(using: .ascii)!)
+        var subchunk2 = dataSize.littleEndian
+        wav.append(Data(bytes: &subchunk2, count: 4))
+        wav.append(Data(count: Int(dataSize)))
+
+        if let player = try? AVAudioPlayer(data: wav) {
+            player.numberOfLoops = -1
+            player.volume = 0.0
+            player.prepareToPlay()
+            player.play()
+            silentKeepAlivePlayer = player
+        }
+    }
+
+    private func stopSilentKeepAlive() {
+        silentKeepAlivePlayer?.stop()
+        silentKeepAlivePlayer = nil
     }
 
     func setPaused(_ paused: Bool) {
@@ -296,11 +353,14 @@ final class SpeechManager: NSObject {
                     }
                 }
 
+                audioLock.lock()
                 broadcastPacketsReceived += 1
+                let count = broadcastPacketsReceived
+                audioLock.unlock()
                 let rms = sqrt(sumSq / Float(max(1, sampleCount)))
                 appendConvertedFloatBuffer(floatBuf)
                 evaluateRmsTurn(rms: Double(rms), threshold: 0.012)
-                emitSignal(rms: rms, packetCount: broadcastPacketsReceived)
+                emitSignal(rms: rms, packetCount: count)
             }
         }
     }
@@ -308,7 +368,10 @@ final class SpeechManager: NSObject {
     /// Converts 16kHz Float32 buffer to `activeRequest.nativeAudioFormat` if SFSpeechRecognizer
     /// expects another sample rate (e.g. 44100/48000Hz on some iOS builds), otherwise appends directly.
     private func appendConvertedFloatBuffer(_ srcBuffer: AVAudioPCMBuffer) {
-        guard let req = activeRequest else { return }
+        audioLock.lock()
+        let req = activeRequest
+        audioLock.unlock()
+        guard let req = req else { return }
         let targetFmt = req.nativeAudioFormat
 
         if targetFmt.sampleRate == srcBuffer.format.sampleRate &&
@@ -318,11 +381,14 @@ final class SpeechManager: NSObject {
             return
         }
 
+        audioLock.lock()
         if nativeTargetFormat != targetFmt || nativeConverter == nil {
             nativeTargetFormat = targetFmt
             nativeConverter = AVAudioConverter(from: srcBuffer.format, to: targetFmt)
         }
-        guard let converter = nativeConverter else {
+        let converter = nativeConverter
+        audioLock.unlock()
+        guard let converter = converter else {
             req.append(srcBuffer)
             return
         }
@@ -367,6 +433,7 @@ final class SpeechManager: NSObject {
 
     private func beginRecognitionTask(forVietnamese: Bool) {
         restartWorkItem?.cancel()
+        audioLock.lock()
         activeTask?.cancel()
         activeTask = nil
         activeRequest?.endAudio()
@@ -376,6 +443,7 @@ final class SpeechManager: NSObject {
         // Allow Apple hybrid recognition (cloud + on-device) for maximum stability with synthetic ReplayKit audio
         req.requiresOnDeviceRecognition = false
         activeRequest = req
+        audioLock.unlock()
 
         let recognizer = forVietnamese ? (viRecognizer ?? enRecognizer) : enRecognizer
         activeTask = recognizer?.recognitionTask(with: req) { [weak self] result, error in
@@ -453,8 +521,12 @@ final class SpeechManager: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.onRouteChanged?(routeDesc)
+            guard self.isListening else { return }
 
-            if self.isListening && self.inputMode != .broadcastInternal {
+            if self.inputMode == .broadcastInternal && !self.isVietnamesePttActive {
+                try? self.configureAudioSession(forVietnamesePtt: false)
+                self.startSilentKeepAlive()
+            } else {
                 do {
                     try self.configureAudioSession(forVietnamesePtt: self.isVietnamesePttActive)
                     try self.startAudioEngineCapture()
@@ -470,12 +542,42 @@ final class SpeechManager: NSObject {
         guard let info = notification.userInfo,
               let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
-        if type == .ended && isListening {
+
+        if type == .began && isListening {
+            if inputMode != .broadcastInternal {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onError?("Micro bị ứng dụng khác (HelloTalk VoIP) chiếm quyền. Hãy dùng 'Nội Bộ Bluetooth' + Bật Truyền Phát!")
+                }
+            } else {
+                // Keep ReplayKit UDP socket running; gently attempt keep-alive recovery after VoIP settles
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self = self, self.isListening, self.inputMode == .broadcastInternal else { return }
+                    try? self.configureAudioSession(forVietnamesePtt: false)
+                    self.startSilentKeepAlive()
+                }
+            }
+        } else if type == .ended && isListening {
             try? configureAudioSession(forVietnamesePtt: isVietnamesePttActive)
-            if inputMode != .broadcastInternal || isVietnamesePttActive {
+            if inputMode == .broadcastInternal && !isVietnamesePttActive {
+                startSilentKeepAlive()
+            } else {
                 try? startAudioEngineCapture()
             }
             beginRecognitionTask(forVietnamese: isVietnamesePttActive)
+        }
+    }
+
+    @objc private func handleSecondaryAudioHint(_ notification: Notification) {
+        guard isListening, inputMode == .broadcastInternal, !isVietnamesePttActive else { return }
+        guard let info = notification.userInfo,
+              let raw = info[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+              let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
+        if hint == .end {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.isListening, self.inputMode == .broadcastInternal else { return }
+                try? self.configureAudioSession(forVietnamesePtt: false)
+                self.startSilentKeepAlive()
+            }
         }
     }
 

@@ -78,17 +78,32 @@ final class PiPCaptionContentViewController: AVPictureInPictureVideoCallViewCont
 
     private var isTranslateVisible = true
     private var hasPrevVi = false
+    private var currentThemeIndex = 0
+    private var currentOpacity: CGFloat = 0.78
+    private var currentSizePreset = 1
+
+    static func sizeForPreset(_ preset: Int) -> CGSize {
+        switch preset {
+        case 0: return CGSize(width: 400, height: 148) // Nhỏ (Compact)
+        case 2: return CGSize(width: 460, height: 292) // Lớn (Expanded)
+        default: return CGSize(width: 440, height: 208) // Vừa (Default)
+        }
+    }
+
+    static func clampOpacity(_ opacity: CGFloat) -> CGFloat {
+        min(max(opacity, 0.20), 1.0)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        preferredContentSize = CGSize(width: 440, height: 208)
-        view.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        preferredContentSize = Self.sizeForPreset(currentSizePreset)
         view.layer.cornerRadius = 16
         view.layer.masksToBounds = true
 
         blurView.frame = view.bounds
         blurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(blurView)
+        refreshBackgroundAppearance()
 
         [statusHeaderLabel, prevEnLabel, prevViLabel, activeEnLabel, activeViLabel, quickReplyBanner].forEach {
             mainStack.addArrangedSubview($0)
@@ -104,26 +119,50 @@ final class PiPCaptionContentViewController: AVPictureInPictureVideoCallViewCont
     }
 
     func applyTheme(_ themeIndex: Int) {
+        currentThemeIndex = themeIndex
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshBackgroundAppearance()
+        }
+    }
+
+    func applyOpacity(_ opacity: CGFloat) {
+        currentOpacity = Self.clampOpacity(opacity)
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshBackgroundAppearance()
+        }
+    }
+
+    func applySizePreset(_ preset: Int) {
+        currentSizePreset = min(max(preset, 0), 2)
+        let targetSize = Self.sizeForPreset(currentSizePreset)
+        let maxLines = (currentSizePreset == 2) ? 3 : 2
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            switch themeIndex % 4 {
-            case 1: // Netflix Style (Yellow EN)
-                self.view.backgroundColor = UIColor.black.withAlphaComponent(0.88)
-                self.blurView.alpha = 0.4
-                self.activeEnLabel.textColor = UIColor(red: 255/255, green: 224/255, blue: 130/255, alpha: 1.0)
-            case 2: // Cinema Translucent 45%
-                self.view.backgroundColor = UIColor.black.withAlphaComponent(0.42)
-                self.blurView.alpha = 0.8
-                self.activeEnLabel.textColor = .white
-            case 3: // High Contrast Solid Dark
-                self.view.backgroundColor = UIColor(red: 14/255, green: 14/255, blue: 14/255, alpha: 0.96)
-                self.blurView.alpha = 0.1
-                self.activeEnLabel.textColor = .white
-            default: // Default Dark Blur 75%
-                self.view.backgroundColor = UIColor.black.withAlphaComponent(0.75)
-                self.blurView.alpha = 1.0
-                self.activeEnLabel.textColor = .white
-            }
+            self.preferredContentSize = targetSize
+            self.activeEnLabel.numberOfLines = maxLines
+            self.activeViLabel.numberOfLines = maxLines
+        }
+    }
+
+    private func refreshBackgroundAppearance() {
+        let alpha = Self.clampOpacity(currentOpacity)
+        switch currentThemeIndex % 4 {
+        case 1: // Netflix Style (Yellow EN)
+            view.backgroundColor = UIColor.black.withAlphaComponent(alpha)
+            blurView.alpha = alpha * 0.45
+            activeEnLabel.textColor = UIColor(red: 255/255, green: 224/255, blue: 130/255, alpha: 1.0)
+        case 2: // Cinema Translucent
+            view.backgroundColor = UIColor.black.withAlphaComponent(alpha * 0.65)
+            blurView.alpha = alpha * 0.85
+            activeEnLabel.textColor = .white
+        case 3: // High Contrast Solid Dark
+            view.backgroundColor = UIColor(red: 14/255, green: 14/255, blue: 14/255, alpha: min(1.0, alpha + 0.15))
+            blurView.alpha = 0.1
+            activeEnLabel.textColor = .white
+        default: // Default Dark Blur
+            view.backgroundColor = UIColor.black.withAlphaComponent(alpha)
+            blurView.alpha = alpha
+            activeEnLabel.textColor = .white
         }
     }
 

@@ -68,4 +68,15 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertEqual(cues.first?.startSec, 1.5)
         XCTAssertEqual(cues.first?.english, "Hello everyone & welcome!")
     }
+
+    func testPiPSizePresetsAndOpacityClamping() {
+        let small = PiPCaptionContentViewController.sizeForPreset(0)
+        let medium = PiPCaptionContentViewController.sizeForPreset(1)
+        let large = PiPCaptionContentViewController.sizeForPreset(2)
+
+        XCTAssertTrue(small.height < medium.height && medium.height < large.height)
+        XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.05), 0.20, accuracy: 0.001)
+        XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(1.50), 1.00, accuracy: 0.001)
+        XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.65), 0.65, accuracy: 0.001)
+    }
 }
