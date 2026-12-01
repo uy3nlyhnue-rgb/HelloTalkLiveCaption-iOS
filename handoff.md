@@ -1,11 +1,11 @@
 # Project Handoff
-- **Mục tiêu (Goal):** Đóng gói và phát hành `HelloTalkLiveCaption-iOS` bản `v1.2.1-ios` cho **iPhone 14 Plus + tai nghe Soundcore R50i NC**.
+- **Mục tiêu (Goal):** Khắc phục triệt để lỗi không dịch được khi kết nối tai nghe Bluetooth (Soundcore R50i NC) trên `HelloTalkLiveCaption-iOS` (iPhone 14 Plus).
 - **Trạng thái & Thay đổi (Status & Changes):**
-  - Toàn bộ code (`be3c43b`) đã lưu trên GitHub `uy3nlyhnue-rgb/HelloTalkLiveCaption-iOS` (`main`) và đóng gói Release `v1.2.1-ios` (Run `46633825655`).
-  - Đã tải `HelloTalkLiveCaption.ipa` (`196,812 bytes`) về `E:\Downloads\HelloTalkLiveCaption.ipa`.
-  - Bản `v1.2.1-ios` gồm: xóa sạch phần YouTube; bật alpha trong suốt `20%–100%` trong PiP (`SampleBufferContainerView` + giữ 3 nút bấm `↻15` 🎙 Nói Việt / `▶/⏸` Dừng / `↺15` Làm mới Mic); sửa quyền Mạng cục bộ (`NSBonjourServices` + `NWBrowser`) để hết lỗi chặn UDP `EPERM`; chuẩn đoán Broadcast Extension thời gian thực; 4 ngôn ngữ nguồn (`EN/ZH/JA/KO`); tự làm mới 55s.
-- **Quyết định quan trọng (Key Decisions):**
-  - Tuân thủ nghiêm không lưu trữ trên `C:\` và sạch Desktop.
+  - Đã cập nhật `SpeechManager.swift`:
+    - Bổ sung tuỳ chọn `.allowBluetooth` và `.allowBluetoothA2DP` vào toàn bộ các chế độ Audio Session (`.playback`, `.speakerA2DP`, `.bluetoothHfpMic`) để tai nghe Bluetooth Soundcore R50i NC giữ nguyên A2DP Stereo chất lượng cao mà không bị xung đột luồng âm thanh.
+    - Mở rộng nhận diện thiết bị đầu vào Bluetooth linh hoạt hơn (`.bluetoothHFP`, `.bluetoothSCO`, hoặc bất kỳ port Bluetooth nào).
+    - Thêm lệnh `audioEngine.reset()` trước mỗi lần khởi động `audioEngine` để phục hồi tự động ngay khi iOS chuyển đổi route (khi cắm/rút hoặc kết nối tai nghe Bluetooth).
+  - Code đã sẵn sàng để kiểm tra và đóng gói bản `v1.2.2-ios`.
 - **Bước tiếp theo (Next Steps):**
-  1. Cài đè `E:\Downloads\HelloTalkLiveCaption.ipa` lên iPhone 14 Plus bằng **Sideloadly**.
-  2. Trên iPhone: chọn `Nội Bộ Bluetooth` → bấm `Cho phép` khi iOS hỏi **Mạng cục bộ** → `Bắt Đầu Live (PiP)` → `📡 Bật Truyền Phát` → mở HelloTalk.
+  1. Xác nhận với người dùng trước khi đóng gói `.ipa` (tuân thủ Pre-Packaging Gate).
+  2. Đóng gói IPA và cài đặt lên iPhone 14 Plus.

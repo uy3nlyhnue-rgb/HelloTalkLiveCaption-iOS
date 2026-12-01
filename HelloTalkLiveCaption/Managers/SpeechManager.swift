@@ -352,28 +352,32 @@ final class SpeechManager: NSObject {
 
         switch effectiveMode {
         case .broadcastInternal:
-            // Pure .playback + .mixWithOthers keeps Soundcore R50i NC in full HD A2DP Stereo
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            // Pure .playback + .mixWithOthers + Bluetooth support keeps Soundcore R50i NC in full HD A2DP Stereo
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .allowBluetooth, .allowBluetoothA2DP])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
 
         case .speakerA2DP:
             try session.setCategory(.playAndRecord, mode: .default, options: [
                 .mixWithOthers,
                 .defaultToSpeaker,
+                .allowBluetooth,
                 .allowBluetoothA2DP
             ])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
-            if let builtInMic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+            if let builtInMic = session.availableInputs?.first(where: { $0.portType == .builtInMic || $0.portType == .microphoneBuiltIn }) ?? session.availableInputs?.first {
                 try? session.setPreferredInput(builtInMic)
             }
 
         case .bluetoothHfpMic:
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [
                 .mixWithOthers,
-                .allowBluetooth
+                .allowBluetooth,
+                .allowBluetoothA2DP
             ])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
-            if let btInput = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
+            if let btInput = session.availableInputs?.first(where: {
+                $0.portType == .bluetoothHFP || $0.portType == .bluetoothSCO || $0.portType.rawValue.contains("Bluetooth")
+            }) ?? session.availableInputs?.first {
                 try? session.setPreferredInput(btInput)
             }
         }
@@ -381,6 +385,7 @@ final class SpeechManager: NSObject {
 
     private func startAudioEngineCapture() throws {
         stopAudioEngineCapture()
+        audioEngine.reset()
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0 && format.channelCount > 0 else {
