@@ -407,8 +407,15 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
 
     func startPiP() {
         renderAndEnqueueFrame()
-        guard let pip = pipController, !pip.isPictureInPictureActive else { return }
-        pip.startPictureInPicture()
+        guard let pip = pipController else { return }
+        if !pip.isPictureInPictureActive {
+            pip.startPictureInPicture()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+            guard let self = self, let p = self.pipController, !p.isPictureInPictureActive else { return }
+            self.renderAndEnqueueFrame()
+            p.startPictureInPicture()
+        }
     }
 
     func stopPiP() {

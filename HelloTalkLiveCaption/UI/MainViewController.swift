@@ -478,7 +478,7 @@ final class MainViewController: UIViewController {
         // Discover actual extension ID dynamically (handles Sideloadly bundle ID rewriting!)
         if let extId = SpeechManager.shared.discoverBroadcastExtensionBundleId() {
             broadcastPicker.preferredExtension = extId
-            broadcastHintLabel.text = "✓ Sẵn sàng thu Bluetooth: bấm 'Bật Truyền Phát' → Bắt đầu!"
+            broadcastHintLabel.text = "✓ B1: Bấm 'Bắt Đầu Live (PiP)' trước → B2: Bấm 'Bật Truyền Phát'!"
         } else {
             broadcastHintLabel.text = "⚠ Không thấy Broadcast Extension (hãy dùng nút '📺 YouTube' trên góc phải cho tai nghe Bluetooth!)."
             broadcastHintLabel.textColor = UIColor(red: 255/255, green: 138/255, blue: 128/255, alpha: 1.0)
@@ -666,9 +666,23 @@ final class MainViewController: UIViewController {
         }
         SpeechManager.shared.onBroadcastStateChanged = { [weak self] active in
             self?.updateRouteIndicator()
-            if active && self?.isRunning == false {
-                self?.onToggleLiveTapped()
+            if active {
+                self?.signalStatusLabel.text = "📡 Extension đã bật! Đang chờ gói âm thanh..."
+                self?.signalStatusLabel.textColor = UIColor(red: 255/255, green: 215/255, blue: 64/255, alpha: 1.0)
+                if self?.isRunning == false {
+                    self?.onToggleLiveTapped()
+                }
             }
+        }
+        SpeechManager.shared.onBroadcastDiagnostic = { [weak self] msg in
+            guard let self = self else { return }
+            self.signalStatusLabel.text = msg
+            self.signalStatusLabel.textColor = msg.hasPrefix("⚠")
+                ? UIColor(red: 255/255, green: 138/255, blue: 128/255, alpha: 1.0)
+                : UIColor(red: 0/255, green: 230/255, blue: 118/255, alpha: 1.0)
+            self.pttBannerLabel.isHidden = false
+            self.pttBannerLabel.text = msg
+            PiPManager.shared.contentVC.updateRouteBadge(msg)
         }
         SpeechManager.shared.onVietnamesePttPartial = { [weak self] viText in
             self?.pttBannerLabel.isHidden = false
@@ -752,9 +766,12 @@ final class MainViewController: UIViewController {
         broadcastRow.isHidden = (mode != .broadcastInternal)
         SpeechManager.shared.setInputMode(mode)
         updateRouteIndicator()
-        if mode == .broadcastInternal && !UserDefaults.standard.bool(forKey: "bt_checklist_shown") {
-            UserDefaults.standard.set(true, forKey: "bt_checklist_shown")
-            showBluetoothChecklist()
+        if mode == .broadcastInternal {
+            SpeechManager.shared.requestLocalNetworkAuthorization()
+            if !UserDefaults.standard.bool(forKey: "bt_checklist_shown") {
+                UserDefaults.standard.set(true, forKey: "bt_checklist_shown")
+                showBluetoothChecklist()
+            }
         }
     }
 

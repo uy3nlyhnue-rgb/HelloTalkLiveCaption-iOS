@@ -14,7 +14,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var destAddr = sockaddr_in()
     private var resamplePhase: Double = 0.0
 
+    // Telemetry state (throttled Darwin notifications so user sees exact failure reason)
+    private var didSignalActiveAudio = false
+    private var didSignalUdpOk = false
+    private var silentBufferStreak = 0
+    private var lastEpermNotifyTime: CFAbsoluteTime = 0
+    private var lastSilentNotifyTime: CFAbsoluteTime = 0
+
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
+        didSignalActiveAudio = false
+        didSignalUdpOk = false
+        silentBufferStreak = 0
         openUdpSocket()
         postDarwinNotification("com.hellotalk.livecaption.broadcast.started")
     }
@@ -137,6 +147,21 @@ final class SampleHandler: RPBroadcastSampleHandler {
         resamplePhase = pos - Double(frameCount)
 
         if !outSamples.isEmpty {
+            let peak = outSamples.reduce(Int32(0)) { max($0, abs(Int32($1))) }
+            if peak > 6 {
+                silentBufferStreak = 0
+                if !didSignalActiveAudio {
+                    didSignalActiveAudio = true
+                    postDarwinNotification("com.hellotalk.livecaption.broadcast.audio.active")
+                }
+            } else {
+                silentBufferStreak += 1
+                let now = CFAbsoluteTimeGetCurrent()
+                if silentBufferStreak >= 120 && (now - lastSilentNotifyTime) > 6.0 {
+                    lastSilentNotifyTime = now
+                    postDarwinNotification("com.hellotalk.livecaption.broadcast.audio.silent")
+                }
+            }
             sendUdpPcm(samples: outSamples)
         }
     }
@@ -165,7 +190,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 let byteLen = count * MemoryLayout<Int16>.size
                 withUnsafePointer(to: &destAddr) { addrPtr in
                     addrPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                        _ = Darwin.sendto(sockFd, slicePtr, byteLen, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        let sent = Darwin.sendto(sockFd, slicePtr, byteLen, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        if sent > 0 {
+                            if !self.didSignalUdpOk {
+                                self.didSignalUdpOk = true
+                                self.postDarwinNotification("com.hellotalk.livecaption.broadcast.udp.ok")
+                            }
+                        } else {
+                            let err = errno
+                            let now = CFAbsoluteTimeGetCurrent()
+                            if (err == EPERM || err == EACCES) && (now - self.lastEpermNotifyTime) > 3.0 {
+                                self.lastEpermNotifyTime = now
+                                self.postDarwinNotification("com.hellotalk.livecaption.broadcast.udp.eperm")
+                            }
+                        }
                     }
                 }
             }

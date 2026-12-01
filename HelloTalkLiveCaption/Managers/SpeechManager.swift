@@ -2,6 +2,7 @@ import Foundation
 import Speech
 import AVFoundation
 import Darwin
+import Network
 
 enum AudioInputMode: Int, CaseIterable {
     case speakerA2DP = 0       // Mic iPhone + Giữ Bluetooth A2DP Stereo (không làm rè Soundcore R50i NC)
@@ -108,12 +109,14 @@ final class SpeechManager: NSObject {
     // Silent keep-alive audio player so iOS never suspends the app/PiP when user switches to HelloTalk Voice Room
     private var silentKeepAlivePlayer: AVAudioPlayer?
     private let audioLock = NSLock()
+    private var localNetBrowser: NWBrowser?
 
     var onPartialSpeech: ((String) -> Void)?
     var onFinalSpeech: ((String) -> Void)?
     var onSpeakerTurnPause: (() -> Void)?
     var onVietnamesePttPartial: ((String) -> Void)?
     var onBroadcastStateChanged: ((Bool) -> Void)?
+    var onBroadcastDiagnostic: ((String) -> Void)?
     var onRouteChanged: ((String) -> Void)?
     var onSignalLevel: ((Float, Int) -> Void)? // (level 0..1, broadcastPacketCount)
     var onSystemNotice: ((String) -> Void)?
@@ -141,6 +144,31 @@ final class SpeechManager: NSObject {
             }
         }
         return nil
+    }
+
+    func requestLocalNetworkAuthorization() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.localNetBrowser?.cancel()
+            let params = NWParameters.udp
+            params.includePeerToPeer = true
+            let browser = NWBrowser(for: .bonjour(type: "_htcaption._udp", domain: nil), using: params)
+            browser.stateUpdateHandler = { [weak self] state in
+                if case .waiting(let err) = state {
+                    DispatchQueue.main.async {
+                        self?.onBroadcastDiagnostic?("⚠ Quyền Mạng cục bộ đang tắt/chờ (\(err.localizedDescription)). Bật trong Cài đặt → HT LiveCaption!")
+                    }
+                }
+            }
+            browser.start(queue: .main)
+            self.localNetBrowser = browser
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self, weak browser] in
+                if self?.localNetBrowser === browser {
+                    browser?.cancel()
+                    self?.localNetBrowser = nil
+                }
+            }
+        }
     }
 
     func setInputMode(_ mode: AudioInputMode) {
@@ -206,6 +234,7 @@ final class SpeechManager: NSObject {
         scheduleAutoRefreshTimer()
 
         if inputMode == .broadcastInternal {
+            requestLocalNetworkAuthorization()
             startSilentKeepAlive()
             startUdpBroadcastReceiver()
         } else {
@@ -383,6 +412,7 @@ final class SpeechManager: NSObject {
 
         var reuse: Int32 = 1
         Darwin.setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        Darwin.setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, socklen_t(MemoryLayout<Int32>.size))
 
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -396,7 +426,11 @@ final class SpeechManager: NSObject {
             }
         }
         guard bindOk == 0 else {
+            let errCode = errno
             Darwin.close(fd)
+            DispatchQueue.main.async { [weak self] in
+                self?.onBroadcastDiagnostic?("⚠ Lỗi mở cổng UDP \(self?.udpPort ?? 49210) (errno=\(errCode))")
+            }
             return
         }
 
@@ -709,5 +743,38 @@ final class SpeechManager: NSObject {
             nil,
             .deliverImmediately
         )
+
+        let diagEventNames = [
+            "com.hellotalk.livecaption.broadcast.udp.ok",
+            "com.hellotalk.livecaption.broadcast.udp.eperm",
+            "com.hellotalk.livecaption.broadcast.audio.active",
+            "com.hellotalk.livecaption.broadcast.audio.silent"
+        ]
+        for notifName in diagEventNames {
+            CFNotificationCenterAddObserver(
+                center,
+                observer,
+                { _, obs, name, _, _ in
+                    guard let obs = obs, let cfName = name?.rawValue as String? else { return }
+                    let mgr = Unmanaged<SpeechManager>.fromOpaque(obs).takeUnretainedValue()
+                    let mapped: String
+                    if cfName.hasSuffix("udp.eperm") {
+                        mapped = "⚠ Bị chặn Mạng cục bộ (EPERM)! Vào Cài đặt → HT LiveCaption → Bật Mạng cục bộ."
+                    } else if cfName.hasSuffix("audio.active") {
+                        mapped = "✓ Extension đã thu âm thanh nội bộ (.audioApp)!"
+                    } else if cfName.hasSuffix("audio.silent") {
+                        mapped = "⚠ Extension chạy nhưng HelloTalk VoIP đang khóa âm thanh Bluetooth (0dB). Thử loa ngoài + Mic iPhone hoặc YouTube!"
+                    } else {
+                        mapped = "📡 Extension đã kết nối UDP OK! Đang chờ âm thanh..."
+                    }
+                    DispatchQueue.main.async {
+                        mgr.onBroadcastDiagnostic?(mapped)
+                    }
+                },
+                notifName as CFString,
+                nil,
+                .deliverImmediately
+            )
+        }
     }
 }
