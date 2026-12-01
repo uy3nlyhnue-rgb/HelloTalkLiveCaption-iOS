@@ -1,0 +1,26 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xcuserdatad/
+xcuserdata/
+*.xcbkptlist
+.DS_Store
+
+# Ignore rules
+node_modules/
+dist/
+build/
+.git/
+__pycache__/
+.venv/
+venv/
+env/
+bin/
+obj/
+*.log
+*.csv
+*.xlsx
+*.pdf
+*.zip
+*.tar*

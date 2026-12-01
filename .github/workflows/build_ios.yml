@@ -1,0 +1,44 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Compile & Package IPA
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Check Xcode Version
+        run: xcodebuild -version
+
+      - name: Build Unsigned iOS App
+        run: |
+          xcodebuild build \
+            -project HelloTalkLiveCaption.xcodeproj \
+            -target HelloTalkLiveCaption \
+            -configuration Release \
+            -sdk iphoneos \
+            CONFIGURATION_BUILD_DIR=build/Release-iphoneos \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -r build/Release-iphoneos/HelloTalkLiveCaption.app Payload/
+          zip -qr HelloTalkLiveCaption.ipa Payload
+          ls -lh HelloTalkLiveCaption.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HelloTalkLiveCaption-iOS-IPA
+          path: HelloTalkLiveCaption.ipa
+          retention-days: 30
