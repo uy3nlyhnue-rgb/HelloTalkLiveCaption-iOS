@@ -1,10 +1,11 @@
 # Project Handoff
-- **Mục tiêu (Goal):** Sửa lỗi `0 gói` khi dùng Broadcast Extension (`Nội Bộ Bluetooth`) trên iPhone 14 Plus + Soundcore R50i NC (`v1.2.1-ios` đang chờ xác nhận đóng gói `.ipa`).
+- **Mục tiêu (Goal):** Đóng gói và phát hành `HelloTalkLiveCaption-iOS` bản `v1.2.1-ios` cho **iPhone 14 Plus + tai nghe Soundcore R50i NC**.
 - **Trạng thái & Thay đổi (Status & Changes):**
-  - Commit `f0e9e52` trên `main` (`HelloTalkLiveCaption-iOS`); Run `46627234241` pass Unit Tests (`8/8`) & `Verify Unsigned iOS Device Build (iphoneos + BroadcastExtension)`.
-  - Đã thêm `NSBonjourServices` (`_htcaption._udp`) trong [Info.plist](file:///E:/Projects/HelloTalkLiveCaptionIOS/HelloTalkLiveCaption/Info.plist) + `requestLocalNetworkAuthorization()` (`NWBrowser` trong [SpeechManager.swift](file:///E:/Projects/HelloTalkLiveCaptionIOS/HelloTalkLiveCaption/Managers/SpeechManager.swift)) để kích hoạt hộp thoại cấp quyền **Mạng cục bộ** (hết lỗi chặn `EPERM` gửi gói UDP `127.0.0.1:49210` từ `BroadcastAudioExtension`).
-  - Đã thêm chuẩn đoán Darwin thời gian thực trong [SampleHandler.swift](file:///E:/Projects/HelloTalkLiveCaptionIOS/BroadcastAudioExtension/SampleHandler.swift) (`udp.ok` / `udp.eperm` / `audio.active` / `audio.silent`) và `PiPManager.startPiP()` retry trong [PiPCaptionViewController.swift](file:///E:/Projects/HelloTalkLiveCaptionIOS/HelloTalkLiveCaption/PiP/PiPCaptionViewController.swift).
+  - Toàn bộ code (`be3c43b`) đã lưu trên GitHub `uy3nlyhnue-rgb/HelloTalkLiveCaption-iOS` (`main`) và đóng gói Release `v1.2.1-ios` (Run `46633825655`).
+  - Đã tải `HelloTalkLiveCaption.ipa` (`196,812 bytes`) về `E:\Downloads\HelloTalkLiveCaption.ipa`.
+  - Bản `v1.2.1-ios` gồm: xóa sạch phần YouTube; bật alpha trong suốt `20%–100%` trong PiP (`SampleBufferContainerView` + giữ 3 nút bấm `↻15` 🎙 Nói Việt / `▶/⏸` Dừng / `↺15` Làm mới Mic); sửa quyền Mạng cục bộ (`NSBonjourServices` + `NWBrowser`) để hết lỗi chặn UDP `EPERM`; chuẩn đoán Broadcast Extension thời gian thực; 4 ngôn ngữ nguồn (`EN/ZH/JA/KO`); tự làm mới 55s.
 - **Quyết định quan trọng (Key Decisions):**
-  - Tuân thủ **Pre-Packaging Gate** (`GEMINI.md`): đã xác minh CI pass, dừng chờ người dùng xác nhận trước khi đóng gói `.ipa` `v1.2.1-ios`.
+  - Tuân thủ nghiêm không lưu trữ trên `C:\` và sạch Desktop.
 - **Bước tiếp theo (Next Steps):**
-  1. Nếu người dùng đồng ý: chạy `gh workflow run build_ios.yml -R uy3nlyhnue-rgb/HelloTalkLiveCaption-iOS -f release_tag=v1.2.1-ios`, tải `HelloTalkLiveCaption.ipa` về `E:\Downloads\` để cài qua Sideloadly.
+  1. Cài đè `E:\Downloads\HelloTalkLiveCaption.ipa` lên iPhone 14 Plus bằng **Sideloadly**.
+  2. Trên iPhone: chọn `Nội Bộ Bluetooth` → bấm `Cho phép` khi iOS hỏi **Mạng cục bộ** → `Bắt Đầu Live (PiP)` → `📡 Bật Truyền Phát` → mở HelloTalk.
