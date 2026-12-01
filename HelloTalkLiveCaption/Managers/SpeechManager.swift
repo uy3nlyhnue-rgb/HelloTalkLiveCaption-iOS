@@ -4,7 +4,7 @@ import AVFoundation
 import Darwin
 
 enum AudioInputMode: Int, CaseIterable {
-    case speakerA2DP = 0       // Mic iPhone + Giữ Bluetooth A2DP Stereo (không treo Soundcore R50i NC)
+    case speakerA2DP = 0       // Mic iPhone + Giữ Bluetooth A2DP Stereo (không làm rè Soundcore R50i NC)
     case bluetoothHfpMic = 1   // Mic tai nghe Soundcore R50i NC (khi đàm thoại HelloTalk)
     case broadcastInternal = 2 // Thu âm thanh nội bộ YouTube/HelloTalk qua ReplayKit (tai nghe kín)
 
@@ -17,9 +17,10 @@ enum AudioInputMode: Int, CaseIterable {
     }
 }
 
-/// Dual-language speech recognizer tailored for iPhone 14 Plus + Bluetooth (Soundcore R50i NC).
-/// Fixes Bluetooth route switches (AVAudioSession.routeChangeNotification), prevents HFP call-audio
-/// degradation when watching YouTube, and supports ReplayKit internal audio over localhost UDP.
+/// Dual-language speech recognizer engineered for iPhone 14 Plus + Bluetooth (Soundcore R50i NC).
+/// - Dynamically converts ReplayKit 16kHz Int16 PCM into Float32 matching SFSpeechAudioBufferRecognitionRequest.nativeAudioFormat.
+/// - Recovers cleanly on AVAudioSession.routeChangeNotification whenever Soundcore R50i NC connects/disconnects.
+/// - Emits normalized audio signal levels (0.0..1.0) so users see real-time signal diagnostics.
 final class SpeechManager: NSObject {
     static let shared = SpeechManager()
 
@@ -36,16 +37,19 @@ final class SpeechManager: NSObject {
     private(set) var isPaused = false
     private(set) var isVietnamesePttActive = false
     private(set) var isBroadcastRunning = false
+    private(set) var broadcastPacketsReceived: Int = 0
 
     private var lastVoiceTimestamp = Date()
     private var turnSilenceFired = false
     private var latestViPttTranscript = ""
 
-    // Localhost UDP receiver for ReplayKit Broadcast internal audio (16kHz Mono Int16)
+    // Localhost UDP receiver for ReplayKit Broadcast internal audio (16kHz Mono Int16 -> Float32)
     private let udpPort: UInt16 = 49210
     private var udpSockFd: Int32 = -1
     private var udpThread: Thread?
-    private let pcm16kFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)
+    private let float16kFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)
+    private var nativeConverter: AVAudioConverter?
+    private var nativeTargetFormat: AVAudioFormat?
 
     var onPartialSpeech: ((String) -> Void)?
     var onFinalSpeech: ((String) -> Void)?
@@ -53,6 +57,7 @@ final class SpeechManager: NSObject {
     var onVietnamesePttPartial: ((String) -> Void)?
     var onBroadcastStateChanged: ((Bool) -> Void)?
     var onRouteChanged: ((String) -> Void)?
+    var onSignalLevel: ((Float, Int) -> Void)? // (level 0..1, broadcastPacketCount)
     var onError: ((String) -> Void)?
 
     private override init() {
@@ -61,6 +66,21 @@ final class SpeechManager: NSObject {
         nc.addObserver(self, selector: #selector(handleAudioInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleRouteChange(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         registerDarwinBroadcastObservers()
+    }
+
+    /// Dynamically discovers the actual Bundle Identifier of embedded BroadcastAudioExtension.appex
+    /// so Sideloadly Free Apple ID bundle-ID rewriting never breaks RPSystemBroadcastPickerView!
+    func discoverBroadcastExtensionBundleId() -> String? {
+        guard let pluginsURL = Bundle.main.builtInPlugInsURL,
+              let contents = try? FileManager.default.contentsOfDirectory(at: pluginsURL, includingPropertiesForKeys: nil) else {
+            return nil
+        }
+        for url in contents where url.pathExtension == "appex" {
+            if let bundle = Bundle(url: url), let bid = bundle.bundleIdentifier {
+                return bid
+            }
+        }
+        return nil
     }
 
     func setInputMode(_ mode: AudioInputMode) {
@@ -95,16 +115,18 @@ final class SpeechManager: NSObject {
         guard !isListening else { return }
         isPaused = false
         isVietnamesePttActive = false
+        broadcastPacketsReceived = 0
 
         try configureAudioSession(forVietnamesePtt: false)
 
         isListening = true
+        beginRecognitionTask(forVietnamese: false)
+
         if inputMode == .broadcastInternal {
             startUdpBroadcastReceiver()
         } else {
             try startAudioEngineCapture()
         }
-        beginRecognitionTask(forVietnamese: false)
     }
 
     func stopListening() {
@@ -113,6 +135,7 @@ final class SpeechManager: NSObject {
         isListening = false
         isPaused = false
         isVietnamesePttActive = false
+        broadcastPacketsReceived = 0
 
         activeTask?.cancel()
         activeTask = nil
@@ -132,7 +155,6 @@ final class SpeechManager: NSObject {
         guard isListening else { return }
         latestViPttTranscript = ""
         isVietnamesePttActive = true
-        // When in broadcast internal mode, temporarily start hardware mic so user can speak Vietnamese
         if inputMode == .broadcastInternal {
             stopUdpBroadcastReceiver()
             try? configureAudioSession(forVietnamesePtt: true)
@@ -156,7 +178,7 @@ final class SpeechManager: NSObject {
         return captured
     }
 
-    // MARK: - AVAudioSession Configuration (Bluetooth A2DP vs HFP Fix)
+    // MARK: - AVAudioSession Configuration
 
     private func configureAudioSession(forVietnamesePtt: Bool) throws {
         let session = AVAudioSession.sharedInstance()
@@ -164,13 +186,11 @@ final class SpeechManager: NSObject {
 
         switch effectiveMode {
         case .broadcastInternal:
-            // Pure .playback with .mixWithOthers keeps Soundcore R50i NC in 100% HD A2DP Stereo!
+            // Pure .playback + .mixWithOthers keeps Soundcore R50i NC in full HD A2DP Stereo
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
 
         case .speakerA2DP:
-            // CRITICAL FIX: Use .allowBluetoothA2DP (NOT .allowBluetooth HFP!) so connecting
-            // Soundcore R50i NC never degrades audio or hijacks route into call mode!
             try session.setCategory(.playAndRecord, mode: .default, options: [
                 .mixWithOthers,
                 .defaultToSpeaker,
@@ -182,7 +202,6 @@ final class SpeechManager: NSObject {
             }
 
         case .bluetoothHfpMic:
-            // Explicit HFP Bluetooth Mic mode (for capturing directly through Soundcore R50i NC mic)
             try session.setCategory(.playAndRecord, mode: .voiceChat, options: [
                 .mixWithOthers,
                 .allowBluetooth
@@ -218,7 +237,7 @@ final class SpeechManager: NSObject {
         audioEngine.inputNode.removeTap(onBus: 0)
     }
 
-    // MARK: - ReplayKit Broadcast UDP Receiver (16kHz Mono Int16)
+    // MARK: - ReplayKit Broadcast UDP Receiver (Int16 -> Float32 nativeAudioFormat)
 
     private func startUdpBroadcastReceiver() {
         stopUdpBroadcastReceiver()
@@ -232,7 +251,7 @@ final class SpeechManager: NSObject {
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = udpPort.bigEndian
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_addr.s_addr = INADDR_ANY.bigEndian
 
         let bindOk = withUnsafePointer(to: &addr) { ptr -> Int32 in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
@@ -262,24 +281,75 @@ final class SpeechManager: NSObject {
             let n = Darwin.recv(fd, &rawBytes, rawBytes.count, 0)
             if n > 1 && !isPaused {
                 let sampleCount = n / 2
-                guard let fmt = pcm16kFormat,
-                      let pcmBuf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(sampleCount)),
-                      let int16Ptr = pcmBuf.int16ChannelData?[0] else { continue }
-                pcmBuf.frameLength = AVAudioFrameCount(sampleCount)
+                guard let srcFmt = float16kFormat,
+                      let floatBuf = AVAudioPCMBuffer(pcmFormat: srcFmt, frameCapacity: AVAudioFrameCount(sampleCount)),
+                      let floatPtr = floatBuf.floatChannelData?[0] else { continue }
+                floatBuf.frameLength = AVAudioFrameCount(sampleCount)
 
-                var sumSq: Double = 0
+                var sumSq: Float = 0
                 rawBytes.withUnsafeBytes { rawPtr in
                     let src = rawPtr.bindMemory(to: Int16.self)
                     for i in 0..<sampleCount {
-                        let s = src[i]
-                        int16Ptr[i] = s
-                        let d = Double(s)
-                        sumSq += d * d
+                        let f = Float(src[i]) / 32768.0
+                        floatPtr[i] = f
+                        sumSq += f * f
                     }
                 }
-                activeRequest?.append(pcmBuf)
-                evaluateRmsTurn(rms: sqrt(sumSq / Double(max(1, sampleCount))), threshold: 350.0)
+
+                broadcastPacketsReceived += 1
+                let rms = sqrt(sumSq / Float(max(1, sampleCount)))
+                appendConvertedFloatBuffer(floatBuf)
+                evaluateRmsTurn(rms: Double(rms), threshold: 0.012)
+                emitSignal(rms: rms, packetCount: broadcastPacketsReceived)
             }
+        }
+    }
+
+    /// Converts 16kHz Float32 buffer to `activeRequest.nativeAudioFormat` if SFSpeechRecognizer
+    /// expects another sample rate (e.g. 44100/48000Hz on some iOS builds), otherwise appends directly.
+    private func appendConvertedFloatBuffer(_ srcBuffer: AVAudioPCMBuffer) {
+        guard let req = activeRequest else { return }
+        let targetFmt = req.nativeAudioFormat
+
+        if targetFmt.sampleRate == srcBuffer.format.sampleRate &&
+            targetFmt.commonFormat == .pcmFormatFloat32 &&
+            targetFmt.channelCount == srcBuffer.format.channelCount {
+            req.append(srcBuffer)
+            return
+        }
+
+        if nativeTargetFormat != targetFmt || nativeConverter == nil {
+            nativeTargetFormat = targetFmt
+            nativeConverter = AVAudioConverter(from: srcBuffer.format, to: targetFmt)
+        }
+        guard let converter = nativeConverter else {
+            req.append(srcBuffer)
+            return
+        }
+
+        let ratio = targetFmt.sampleRate / srcBuffer.format.sampleRate
+        let outCapacity = AVAudioFrameCount(Double(srcBuffer.frameLength) * ratio + 16)
+        guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFmt, frameCapacity: outCapacity) else {
+            req.append(srcBuffer)
+            return
+        }
+
+        var consumed = false
+        var convError: NSError?
+        converter.convert(to: outBuf, error: &convError) { _, outStatus in
+            if consumed {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            outStatus.pointee = .haveData
+            return srcBuffer
+        }
+
+        if convError == nil && outBuf.frameLength > 0 {
+            req.append(outBuf)
+        } else {
+            req.append(srcBuffer)
         }
     }
 
@@ -303,12 +373,11 @@ final class SpeechManager: NSObject {
 
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        let recognizer = forVietnamese ? (viRecognizer ?? enRecognizer) : enRecognizer
-        if recognizer?.supportsOnDeviceRecognition == true {
-            req.requiresOnDeviceRecognition = true
-        }
+        // Allow Apple hybrid recognition (cloud + on-device) for maximum stability with synthetic ReplayKit audio
+        req.requiresOnDeviceRecognition = false
         activeRequest = req
 
+        let recognizer = forVietnamese ? (viRecognizer ?? enRecognizer) : enRecognizer
         activeTask = recognizer?.recognitionTask(with: req) { [weak self] result, error in
             guard let self = self, self.isListening else { return }
             if forVietnamese != self.isVietnamesePttActive { return }
@@ -352,7 +421,16 @@ final class SpeechManager: NSObject {
             let s = channelData[idx]
             sum += s * s
         }
-        evaluateRmsTurn(rms: Double(sqrt(sum / Float(frameCount))), threshold: 0.015)
+        let rms = sqrt(sum / Float(frameCount))
+        evaluateRmsTurn(rms: Double(rms), threshold: 0.015)
+        emitSignal(rms: rms, packetCount: 0)
+    }
+
+    private func emitSignal(rms: Float, packetCount: Int) {
+        let normalized = min(1.0, max(0.0, rms * 10.0))
+        DispatchQueue.main.async { [weak self] in
+            self?.onSignalLevel?(normalized, packetCount)
+        }
     }
 
     private func evaluateRmsTurn(rms: Double, threshold: Double) {
@@ -368,7 +446,7 @@ final class SpeechManager: NSObject {
         }
     }
 
-    // MARK: - Route Recovery & Interruption Handling (Prevents Bluetooth Stalls!)
+    // MARK: - Route Recovery & Interruption Handling
 
     @objc private func handleRouteChange(_ notification: Notification) {
         let routeDesc = currentOutputRouteDescription()
@@ -376,7 +454,6 @@ final class SpeechManager: NSObject {
             guard let self = self else { return }
             self.onRouteChanged?(routeDesc)
 
-            // Re-attach AVAudioEngine tap safely if hardware format changed when Soundcore R50i NC connected/disconnected
             if self.isListening && self.inputMode != .broadcastInternal {
                 do {
                     try self.configureAudioSession(forVietnamesePtt: self.isVietnamesePttActive)
@@ -402,7 +479,7 @@ final class SpeechManager: NSObject {
         }
     }
 
-    // MARK: - Darwin Notifications for ReplayKit Broadcast State
+    // MARK: - Darwin Notifications
 
     private func registerDarwinBroadcastObservers() {
         let center = CFNotificationCenterGetDarwinNotifyCenter()

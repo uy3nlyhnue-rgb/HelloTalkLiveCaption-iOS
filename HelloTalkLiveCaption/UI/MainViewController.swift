@@ -47,25 +47,36 @@ final class MainViewController: UIViewController {
 
     private let titleLabel: UILabel = {
         let l = UILabel()
-        l.text = "HT Live Caption"
+        l.text = "HT Caption"
         l.textColor = .white
-        l.font = UIFont.systemFont(ofSize: 19, weight: .bold)
+        l.font = UIFont.systemFont(ofSize: 18, weight: .bold)
         return l
+    }()
+
+    private let youtubeButton: UIButton = {
+        let b = UIButton(type: .system)
+        b.setTitle("📺 YouTube", for: .normal)
+        b.setTitleColor(.white, for: .normal)
+        b.backgroundColor = UIColor(red: 211/255, green: 47/255, blue: 47/255, alpha: 1.0)
+        b.layer.cornerRadius = 8
+        b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .bold)
+        return b
     }()
 
     private let vocabButton: UIButton = {
         let b = UIButton(type: .system)
         b.setTitle("📚 Từ vựng", for: .normal)
         b.setTitleColor(UIColor(red: 77/255, green: 208/255, blue: 225/255, alpha: 1.0), for: .normal)
-        b.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
         return b
     }()
 
     private let apiKeyButton: UIButton = {
         let b = UIButton(type: .system)
-        b.setTitle("⚙ AI Key", for: .normal)
+        b.setTitle("⚙ Key", for: .normal)
         b.setTitleColor(UIColor(red: 255/255, green: 215/255, blue: 64/255, alpha: 1.0), for: .normal)
-        b.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
         return b
     }()
 
@@ -103,21 +114,65 @@ final class MainViewController: UIViewController {
 
     private let broadcastHintLabel: UILabel = {
         let l = UILabel()
-        l.text = "🎧 Chạm nút bên cạnh → Bắt đầu truyền phát (thu YouTube/HelloTalk qua Soundcore R50i NC):"
+        l.text = "📡 Thu âm thanh nội bộ qua Soundcore R50i NC:"
         l.textColor = UIColor(red: 255/255, green: 215/255, blue: 64/255, alpha: 1.0)
         l.font = UIFont.systemFont(ofSize: 11, weight: .medium)
         l.numberOfLines = 2
         return l
     }()
 
+    private let broadcastBtnWrapper: UIView = {
+        let v = UIView()
+        v.backgroundColor = UIColor(red: 33/255, green: 150/255, blue: 243/255, alpha: 1.0)
+        v.layer.cornerRadius = 10
+        v.clipsToBounds = true
+        v.translatesAutoresizingMaskIntoConstraints = false
+        return v
+    }()
+
+    private let broadcastBtnLabel: UILabel = {
+        let l = UILabel()
+        l.text = "📡 Bật Truyền Phát"
+        l.textColor = .white
+        l.font = UIFont.systemFont(ofSize: 12, weight: .bold)
+        l.textAlignment = .center
+        l.isUserInteractionEnabled = false
+        l.translatesAutoresizingMaskIntoConstraints = false
+        return l
+    }()
+
     private let broadcastPicker: RPSystemBroadcastPickerView = {
-        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 42, height: 36))
-        picker.preferredExtension = "com.hellotalk.livecaption.BroadcastAudioExtension"
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 150, height: 36))
         picker.showsMicrophoneButton = false
-        picker.backgroundColor = UIColor(red: 33/255, green: 150/255, blue: 243/255, alpha: 0.25)
-        picker.layer.cornerRadius = 8
+        picker.tintColor = .white
+        picker.alpha = 0.05 // Keeps system picker natively tappable anywhere on the bright pill!
         picker.translatesAutoresizingMaskIntoConstraints = false
         return picker
+    }()
+
+    private let signalMeterRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 8
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let signalStatusLabel: UILabel = {
+        let l = UILabel()
+        l.text = "📊 Chờ tín hiệu..."
+        l.textColor = UIColor(white: 0.65, alpha: 1.0)
+        l.font = UIFont.systemFont(ofSize: 11, weight: .medium)
+        return l
+    }()
+
+    private let signalProgress: UIProgressView = {
+        let p = UIProgressView(progressViewStyle: .default)
+        p.progressTintColor = UIColor(red: 0/255, green: 230/255, blue: 118/255, alpha: 1.0)
+        p.trackTintColor = UIColor(white: 0.2, alpha: 1.0)
+        p.progress = 0
+        return p
     }()
 
     // Control Strip (VI, Theme, Filter, Pause, Copy, Clear)
@@ -329,13 +384,40 @@ final class MainViewController: UIViewController {
 
     private func setupLayout() {
         headerStack.addArrangedSubview(titleLabel)
+        headerStack.addArrangedSubview(youtubeButton)
         headerStack.addArrangedSubview(vocabButton)
         headerStack.addArrangedSubview(apiKeyButton)
 
+        // Discover actual extension ID dynamically (handles Sideloadly bundle ID rewriting!)
+        if let extId = SpeechManager.shared.discoverBroadcastExtensionBundleId() {
+            broadcastPicker.preferredExtension = extId
+            broadcastHintLabel.text = "✓ Sẵn sàng thu Bluetooth: bấm 'Bật Truyền Phát' → Bắt đầu!"
+        } else {
+            broadcastHintLabel.text = "⚠ Không thấy Broadcast Extension (hãy dùng nút '📺 YouTube' trên góc phải cho tai nghe Bluetooth!)."
+            broadcastHintLabel.textColor = UIColor(red: 255/255, green: 138/255, blue: 128/255, alpha: 1.0)
+        }
+
+        broadcastBtnWrapper.addSubview(broadcastBtnLabel)
+        broadcastBtnWrapper.addSubview(broadcastPicker)
+        NSLayoutConstraint.activate([
+            broadcastBtnLabel.topAnchor.constraint(equalTo: broadcastBtnWrapper.topAnchor),
+            broadcastBtnLabel.bottomAnchor.constraint(equalTo: broadcastBtnWrapper.bottomAnchor),
+            broadcastBtnLabel.leadingAnchor.constraint(equalTo: broadcastBtnWrapper.leadingAnchor, constant: 8),
+            broadcastBtnLabel.trailingAnchor.constraint(equalTo: broadcastBtnWrapper.trailingAnchor, constant: -8),
+            broadcastPicker.topAnchor.constraint(equalTo: broadcastBtnWrapper.topAnchor),
+            broadcastPicker.bottomAnchor.constraint(equalTo: broadcastBtnWrapper.bottomAnchor),
+            broadcastPicker.leadingAnchor.constraint(equalTo: broadcastBtnWrapper.leadingAnchor),
+            broadcastPicker.trailingAnchor.constraint(equalTo: broadcastBtnWrapper.trailingAnchor)
+        ])
+
         broadcastRow.addArrangedSubview(broadcastHintLabel)
-        broadcastRow.addArrangedSubview(broadcastPicker)
-        broadcastPicker.widthAnchor.constraint(equalToConstant: 46).isActive = true
-        broadcastPicker.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        broadcastRow.addArrangedSubview(broadcastBtnWrapper)
+        broadcastBtnWrapper.widthAnchor.constraint(equalToConstant: 148).isActive = true
+        broadcastBtnWrapper.heightAnchor.constraint(equalToConstant: 36).isActive = true
+
+        signalMeterRow.addArrangedSubview(signalStatusLabel)
+        signalMeterRow.addArrangedSubview(signalProgress)
+        signalProgress.widthAnchor.constraint(equalToConstant: 110).isActive = true
 
         [btnToggleVi, btnTheme, btnFilter, btnPause, btnCopyAll, btnClear].forEach {
             controlStrip.addArrangedSubview($0)
@@ -352,7 +434,7 @@ final class MainViewController: UIViewController {
         actionRow.addArrangedSubview(toggleButton)
         actionRow.addArrangedSubview(pttButton)
 
-        [headerStack, previewContainer, audioModeSegment, broadcastRow, controlStrip, fontSliderRow, wordTooltipBar, transcriptScroll, quickReplyScroll, pttBannerLabel, actionRow].forEach {
+        [headerStack, previewContainer, audioModeSegment, signalMeterRow, broadcastRow, controlStrip, fontSliderRow, wordTooltipBar, transcriptScroll, quickReplyScroll, pttBannerLabel, actionRow].forEach {
             view.addSubview($0)
         }
 
@@ -382,7 +464,11 @@ final class MainViewController: UIViewController {
             audioModeSegment.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             audioModeSegment.heightAnchor.constraint(equalToConstant: 30),
 
-            broadcastRow.topAnchor.constraint(equalTo: audioModeSegment.bottomAnchor, constant: 6),
+            signalMeterRow.topAnchor.constraint(equalTo: audioModeSegment.bottomAnchor, constant: 5),
+            signalMeterRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            signalMeterRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+
+            broadcastRow.topAnchor.constraint(equalTo: signalMeterRow.bottomAnchor, constant: 5),
             broadcastRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             broadcastRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
@@ -434,6 +520,7 @@ final class MainViewController: UIViewController {
     private func wireLogic() {
         PiPManager.shared.setupPiP(with: previewContainer)
 
+        youtubeButton.addTarget(self, action: #selector(onYouTubeTapped), for: .touchUpInside)
         vocabButton.addTarget(self, action: #selector(onVocabTapped), for: .touchUpInside)
         apiKeyButton.addTarget(self, action: #selector(onApiKeyTapped), for: .touchUpInside)
         audioModeSegment.addTarget(self, action: #selector(onAudioModeChanged), for: .valueChanged)
@@ -481,6 +568,17 @@ final class MainViewController: UIViewController {
         SpeechManager.shared.onError = { [weak self] err in
             self?.pttBannerLabel.isHidden = false
             self?.pttBannerLabel.text = "⚠ \(err)"
+        }
+        SpeechManager.shared.onSignalLevel = { [weak self] level, packetCount in
+            guard let self = self else { return }
+            self.signalProgress.progress = level
+            if packetCount > 0 {
+                self.signalStatusLabel.text = "📡 Đang thu nội bộ (\(packetCount) gói)"
+                self.signalStatusLabel.textColor = UIColor(red: 0/255, green: 230/255, blue: 118/255, alpha: 1.0)
+            } else {
+                self.signalStatusLabel.text = level > 0.05 ? "🎤 Tín hiệu đang vào" : "🎤 Đang lắng nghe..."
+                self.signalStatusLabel.textColor = UIColor(red: 77/255, green: 208/255, blue: 225/255, alpha: 1.0)
+            }
         }
 
         segmenter.onActiveClauseChanged = { [weak self] activeEn in
@@ -585,6 +683,14 @@ final class MainViewController: UIViewController {
         renderTranscriptHistory()
         PiPManager.shared.contentVC.resetDisplay()
         wordTooltipBar.isHidden = true
+    }
+
+    @objc private func onYouTubeTapped() {
+        let vc = UINavigationController(rootViewController: YouTubeBilingualViewController())
+        vc.navigationBar.barStyle = .black
+        vc.navigationBar.tintColor = .white
+        vc.modalPresentationStyle = .fullScreen
+        present(vc, animated: true)
     }
 
     @objc private func onVocabTapped() {

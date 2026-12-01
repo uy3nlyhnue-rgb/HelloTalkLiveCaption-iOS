@@ -53,4 +53,19 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertEqual(store.loadAll().count, 0)
         try? FileManager.default.removeItem(at: tmpUrl)
     }
+
+    func testYouTubeVideoIdExtractionAndCaptionParsing() {
+        let f = YouTubeTranscriptFetcher.shared
+        XCTAssertEqual(f.extractVideoId(from: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s"), "dQw4w9WgXcQ")
+        XCTAssertEqual(f.extractVideoId(from: "https://youtu.be/abcDEF12345?si=xyz"), "abcDEF12345")
+        XCTAssertEqual(f.extractVideoId(from: "https://youtube.com/shorts/9876543210a"), "9876543210a")
+
+        let json3 = """
+        {"events":[{"tStartMs":1500,"dDurationMs":2200,"segs":[{"utf8":"Hello "},{"utf8":"everyone &amp; welcome!"}]}]}
+        """.data(using: .utf8)!
+        let cues = f.parseJson3Captions(data: json3)
+        XCTAssertEqual(cues.count, 1)
+        XCTAssertEqual(cues.first?.startSec, 1.5)
+        XCTAssertEqual(cues.first?.english, "Hello everyone & welcome!")
+    }
 }
