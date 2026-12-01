@@ -250,7 +250,16 @@ final class MainViewController: UIViewController {
     private let controlStrip: UIStackView = {
         let s = UIStackView()
         s.axis = .horizontal
-        s.spacing = 5
+        s.spacing = 6
+        s.distribution = .fillEqually
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let controlsStack: UIStackView = {
+        let s = UIStackView()
+        s.axis = .vertical
+        s.spacing = 6
         s.translatesAutoresizingMaskIntoConstraints = false
         return s
     }()
@@ -521,6 +530,11 @@ final class MainViewController: UIViewController {
     }
 
     private func setupLayout() {
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        wordTooltipLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        wordTooltipLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
         [ccBadgeLabel, titleLabel, langButton, textTranslateButton, vocabButton, apiKeyButton, helpButton].forEach {
             headerStack.addArrangedSubview($0)
         }
@@ -556,11 +570,9 @@ final class MainViewController: UIViewController {
         signalMeterRow.addArrangedSubview(btnRefreshMic)
         signalProgress.widthAnchor.constraint(equalToConstant: 80).isActive = true
 
-        controlStrip.addArrangedSubview(displayModeSegment)
         [btnTheme, btnFilter, btnPause, btnCopyAll, btnClear].forEach {
             controlStrip.addArrangedSubview($0)
         }
-        displayModeSegment.widthAnchor.constraint(greaterThanOrEqualToConstant: 170).isActive = true
 
         fontSliderRow.addArrangedSubview(fontLabel)
         fontSliderRow.addArrangedSubview(fontSlider)
@@ -574,10 +586,14 @@ final class MainViewController: UIViewController {
             wordTooltipBar.addArrangedSubview($0)
         }
 
+        [audioModeSegment, signalMeterRow, broadcastRow, displayModeSegment, controlStrip, fontSliderRow, pipCustomizeRow, wordTooltipBar].forEach {
+            controlsStack.addArrangedSubview($0)
+        }
+
         actionRow.addArrangedSubview(toggleButton)
         actionRow.addArrangedSubview(pttButton)
 
-        [headerStack, previewContainer, audioModeSegment, signalMeterRow, broadcastRow, controlStrip, fontSliderRow, pipCustomizeRow, wordTooltipBar, transcriptScroll, quickReplyScroll, pttBannerLabel, actionRow].forEach {
+        [headerStack, previewContainer, controlsStack, transcriptScroll, quickReplyScroll, pttBannerLabel, actionRow].forEach {
             view.addSubview($0)
         }
 
@@ -595,40 +611,19 @@ final class MainViewController: UIViewController {
             previewContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             previewContainer.heightAnchor.constraint(equalToConstant: 136),
 
-            audioModeSegment.topAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: 8),
-            audioModeSegment.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            audioModeSegment.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            controlsStack.topAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: 8),
+            controlsStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
+            controlsStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+
             audioModeSegment.heightAnchor.constraint(equalToConstant: 30),
-
-            signalMeterRow.topAnchor.constraint(equalTo: audioModeSegment.bottomAnchor, constant: 5),
-            signalMeterRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            signalMeterRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-
-            broadcastRow.topAnchor.constraint(equalTo: signalMeterRow.bottomAnchor, constant: 5),
-            broadcastRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            broadcastRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-
-            controlStrip.topAnchor.constraint(equalTo: broadcastRow.bottomAnchor, constant: 6),
-            controlStrip.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            controlStrip.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            displayModeSegment.heightAnchor.constraint(equalToConstant: 28),
             controlStrip.heightAnchor.constraint(equalToConstant: 30),
-
-            fontSliderRow.topAnchor.constraint(equalTo: controlStrip.bottomAnchor, constant: 5),
-            fontSliderRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            fontSliderRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-
-            pipCustomizeRow.topAnchor.constraint(equalTo: fontSliderRow.bottomAnchor, constant: 4),
-            pipCustomizeRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            pipCustomizeRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             pipCustomizeRow.heightAnchor.constraint(equalToConstant: 28),
 
-            wordTooltipBar.topAnchor.constraint(equalTo: pipCustomizeRow.bottomAnchor, constant: 6),
-            wordTooltipBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            wordTooltipBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-
-            transcriptScroll.topAnchor.constraint(equalTo: wordTooltipBar.bottomAnchor, constant: 6),
+            transcriptScroll.topAnchor.constraint(equalTo: controlsStack.bottomAnchor, constant: 8),
             transcriptScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             transcriptScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
+            transcriptScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
 
             transcriptStack.topAnchor.constraint(equalTo: transcriptScroll.contentLayoutGuide.topAnchor, constant: 8),
             transcriptStack.leadingAnchor.constraint(equalTo: transcriptScroll.contentLayoutGuide.leadingAnchor, constant: 8),

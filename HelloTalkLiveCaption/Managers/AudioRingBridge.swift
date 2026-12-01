@@ -93,8 +93,9 @@ final class AudioRingBridge {
 
         var available = Int(writeIdx - readCursor)
         if available > Self.ringCapacitySamples {
-            readCursor = writeIdx - UInt64(Self.ringCapacitySamples)
-            available = Self.ringCapacitySamples
+            let keepRecent = min(Self.ringCapacitySamples, 3200) // ~200ms recent audio
+            readCursor = writeIdx - UInt64(keepRecent)
+            available = keepRecent
         }
         let toRead = min(available, 4096)
         if buffer.count < toRead {

@@ -783,13 +783,24 @@ final class SpeechManager: NSObject {
                 // Passive VoIP coexistence: avoid grabbing AVAudioSession during HelloTalk Bluetooth handshakes
                 return
             } else {
-                do {
-                    try self.configureAudioSession(forVietnamesePtt: self.isVietnamesePttActive)
-                    try self.startAudioEngineCapture()
-                    self.beginRecognitionTask(forVietnamese: self.isVietnamesePttActive)
-                } catch {
-                    self.onError?("Lỗi chuyển thiết bị âm thanh: \(error.localizedDescription)")
+                self.reconfigureMicCaptureWithRetry(allowRetry: true)
+            }
+        }
+    }
+
+    private func reconfigureMicCaptureWithRetry(allowRetry: Bool) {
+        guard isListening else { return }
+        do {
+            try configureAudioSession(forVietnamesePtt: isVietnamesePttActive)
+            try startAudioEngineCapture()
+            beginRecognitionTask(forVietnamese: isVietnamesePttActive)
+        } catch {
+            if allowRetry {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.reconfigureMicCaptureWithRetry(allowRetry: false)
                 }
+            } else {
+                onError?("Lỗi chuyển thiết bị âm thanh: \(error.localizedDescription)")
             }
         }
     }
@@ -803,13 +814,6 @@ final class SpeechManager: NSObject {
             if inputMode != .broadcastInternal {
                 DispatchQueue.main.async { [weak self] in
                     self?.onError?("Micro bị ứng dụng khác (HelloTalk VoIP) chiếm quyền. Hãy dùng 'Nội Bộ Bluetooth' + Bật Truyền Phát!")
-                }
-            } else {
-                // Keep ReplayKit UDP socket running; gently attempt keep-alive recovery after VoIP settles
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                    guard let self = self, self.isListening, self.inputMode == .broadcastInternal else { return }
-                    try? self.configureAudioSession(forVietnamesePtt: false)
-                    self.startSilentKeepAlive()
                 }
             }
         } else if type == .ended && isListening {

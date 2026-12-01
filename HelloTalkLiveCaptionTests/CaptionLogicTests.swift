@@ -97,8 +97,62 @@ final class CaptionLogicTests: XCTestCase {
         let count = reader.readAvailableSamples(into: &out)
         XCTAssertEqual(count, input.count)
         XCTAssertEqual(Array(out.prefix(count)), input)
+
+        // Write > 4s (ring capacity = 64,000 samples) to verify overflow clamp stays non-crashing
+        let chunk = [Int16](repeating: 777, count: 4000)
+        for _ in 0..<20 {
+            let wrote = chunk.withUnsafeBufferPointer { ptr in
+                writer.writeSamples(ptr.baseAddress!, count: ptr.count)
+            }
+            XCTAssertTrue(wrote)
+        }
+        let recentCount = reader.readAvailableSamples(into: &out)
+        XCTAssertGreaterThan(recentCount, 0)
+        XCTAssertEqual(out.first, 777)
+
         writer.close()
         reader.close()
+    }
+
+    func testPiPRendersAllPresetsDisplayModesAndThemes() {
+        let vc = PiPCaptionContentViewController()
+        vc.pushCommittedSentence(
+            english: "Hello everyone",
+            vietnamese: "Xin chào mọi người",
+            previousEn: "Can you hear me?",
+            previousVi: "Bạn nghe rõ tôi nói không?"
+        )
+        vc.updateVietnamesePttState(isListening: true, spokenText: "Tôi đang ở Hà Nội", translatedTarget: nil)
+
+        for preset in 0...2 {
+            vc.applySizePreset(preset)
+            for mode in CaptionDisplayMode.allCases {
+                vc.setDisplayMode(mode)
+                for theme in 0...3 {
+                    vc.applyTheme(theme)
+                    XCTAssertNotNil(vc.renderPixelBuffer(), "Failed rendering preset=\(preset) mode=\(mode) theme=\(theme)")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testMainViewControllerLayoutOnIphone14Plus() {
+        let vc = MainViewController()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 428, height: 926)
+        vc.loadViewIfNeeded()
+        vc.view.setNeedsLayout()
+        vc.view.layoutIfNeeded()
+
+        XCTAssertFalse(vc.view.hasAmbiguousLayout)
+        XCTAssertEqual(vc.view.bounds.width, 428, accuracy: 0.1)
+        XCTAssertEqual(vc.view.bounds.height, 926, accuracy: 0.1)
+    }
+
+    func testBroadcastExtensionBundleDiscoveryInHostApp() {
+        let extId = SpeechManager.shared.discoverBroadcastExtensionBundleId()
+        XCTAssertNotNil(extId, "BroadcastAudioExtension.appex must be embedded inside PlugIns")
+        XCTAssertTrue(extId?.contains("BroadcastAudioExtension") == true)
     }
 
     func testSourceLanguagesAndCjkFormatting() {

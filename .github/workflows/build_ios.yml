@@ -72,6 +72,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
+          test -d build/Release-iphoneos/HelloTalkLiveCaption.app/PlugIns/BroadcastAudioExtension.appex
+          /usr/libexec/PlistBuddy -c "Print :NSBonjourServices:0" build/Release-iphoneos/HelloTalkLiveCaption.app/PlugIns/BroadcastAudioExtension.appex/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:RPBroadcastProcessMode" build/Release-iphoneos/HelloTalkLiveCaption.app/PlugIns/BroadcastAudioExtension.appex/Info.plist
 
       - name: Package IPA
         if: github.event_name == 'workflow_dispatch'

@@ -33,6 +33,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var tcpConnection: NWConnection?
     private let tcpQueue = DispatchQueue(label: "ht.broadcast.tcp")
     private var isTcpReady = false
+    private var isBroadcastAlive = false
+    private var tcpRetryCount = 0
 
     // Throttled telemetry state
     private var didSignalActiveAudio = false
@@ -50,6 +52,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         signalledTransport = nil
         silentBufferStreak = 0
         resamplePhase = 0.0
+        isBroadcastAlive = true
+        tcpRetryCount = 0
 
         ringBridge = AudioRingBridge.openIfAvailable(resetHeader: true)
         if ringBridge != nil {
@@ -65,6 +69,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func broadcastResumed() {}
 
     override func broadcastFinished() {
+        isBroadcastAlive = false
         postDarwinNotification("com.hellotalk.livecaption.broadcast.stopped")
         ringBridge?.close()
         ringBridge = nil
@@ -223,6 +228,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     private func openTcpConnection() {
         closeTcpConnection()
+        guard isBroadcastAlive else { return }
         let params = NWParameters.tcp
         if let tcpOpts = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
             tcpOpts.noDelay = true
@@ -230,12 +236,23 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let endpoint = NWEndpoint.hostPort(host: .ipv4(IPv4Address("127.0.0.1")!), port: NWEndpoint.Port(rawValue: tcpPort)!)
         let conn = NWConnection(to: endpoint, using: params)
         conn.stateUpdateHandler = { [weak self] state in
+            guard let self = self else { return }
             switch state {
             case .ready:
-                self?.isTcpReady = true
-                self?.signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.tcp")
-            case .failed, .cancelled:
-                self?.isTcpReady = false
+                self.isTcpReady = true
+                self.tcpRetryCount = 0
+                self.signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.tcp")
+            case .failed, .waiting:
+                self.isTcpReady = false
+                if self.isBroadcastAlive && self.tcpRetryCount < 15 {
+                    self.tcpRetryCount += 1
+                    self.tcpQueue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        guard let self = self, self.isBroadcastAlive, !self.isTcpReady else { return }
+                        self.openTcpConnection()
+                    }
+                }
+            case .cancelled:
+                self.isTcpReady = false
             default:
                 break
             }
