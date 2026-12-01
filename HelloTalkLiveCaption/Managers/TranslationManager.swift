@@ -7,6 +7,11 @@ final class TranslationManager {
     private let cache = NSCache<NSString, NSString>()
     private var debounceTimer: Timer?
     private let session: URLSession
+    private(set) var sourceLanguage: SourceLanguage = .english
+
+    func setSourceLanguage(_ lang: SourceLanguage) {
+        sourceLanguage = lang
+    }
 
     private let conversationalIdioms: [String: String] = [
         "what's up": "chào bạn nhé",
@@ -50,9 +55,11 @@ final class TranslationManager {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         let words = clean.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-        guard words.count >= 2 else { return }
+        guard words.count >= 2 || clean.count >= 4 else { return }
 
-        if let fast = lookupFast("en2vi:\(clean)", rawNormalized: clean) {
+        let sl = sourceLanguage.translateCode
+        let cacheKey = "\(sl)2vi:\(clean)"
+        if let fast = lookupFast(cacheKey, rawNormalized: clean) {
             completion(fast)
             return
         }
@@ -60,7 +67,7 @@ final class TranslationManager {
         DispatchQueue.main.async { [weak self] in
             self?.debounceTimer?.invalidate()
             self?.debounceTimer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: false) { _ in
-                self?.queryGoogleNMT(text: clean, from: "en", to: "vi", cacheKey: "en2vi:\(clean)", completion: completion)
+                self?.queryGoogleNMT(text: clean, from: sl, to: "vi", cacheKey: cacheKey, completion: completion)
             }
         }
     }
@@ -74,7 +81,9 @@ final class TranslationManager {
             self?.debounceTimer = nil
         }
 
-        if let fast = lookupFast("en2vi:\(clean)", rawNormalized: clean) {
+        let sl = sourceLanguage.translateCode
+        let cacheKey = "\(sl)2vi:\(clean)"
+        if let fast = lookupFast(cacheKey, rawNormalized: clean) {
             completion(fast)
             return
         }
@@ -82,31 +91,38 @@ final class TranslationManager {
         let words = clean.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
         if let ctx = contextSentence?.trimmingCharacters(in: .whitespacesAndNewlines), !ctx.isEmpty, words.count <= 4 {
             let paired = "\(ctx)\n\(clean)"
-            queryGoogleNMT(text: paired, from: "en", to: "vi", cacheKey: nil) { [weak self] full in
+            queryGoogleNMT(text: paired, from: sl, to: "vi", cacheKey: nil) { [weak self] full in
                 let reply = full.components(separatedBy: "\n").last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? full
-                self?.cache.setObject(reply as NSString, forKey: "en2vi:\(clean)" as NSString)
+                self?.cache.setObject(reply as NSString, forKey: cacheKey as NSString)
                 completion(reply)
             }
             return
         }
 
-        queryGoogleNMT(text: clean, from: "en", to: "vi", cacheKey: "en2vi:\(clean)", completion: completion)
+        queryGoogleNMT(text: clean, from: sl, to: "vi", cacheKey: cacheKey, completion: completion)
     }
 
-    func translateViToEn(vietnameseText: String, completion: @escaping (String) -> Void) {
+    func translateViToTarget(vietnameseText: String, completion: @escaping (String) -> Void) {
         let clean = vietnameseText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        let key = "vi2en:\(clean)"
+        let tl = sourceLanguage.translateCode
+        let key = "vi2\(tl):\(clean)"
         if let cached = cache.object(forKey: key as NSString) as String? {
             completion(cached)
             return
         }
-        queryGoogleNMT(text: clean, from: "vi", to: "en", cacheKey: key, completion: completion)
+        queryGoogleNMT(text: clean, from: "vi", to: tl, cacheKey: key, completion: completion)
+    }
+
+    func translateViToEn(vietnameseText: String, completion: @escaping (String) -> Void) {
+        translateViToTarget(vietnameseText: vietnameseText, completion: completion)
     }
 
     private func lookupFast(_ cacheKey: String, rawNormalized: String) -> String? {
-        let norm = rawNormalized.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:"))
-        if let idiom = conversationalIdioms[norm] { return idiom }
+        if sourceLanguage == .english {
+            let norm = rawNormalized.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:"))
+            if let idiom = conversationalIdioms[norm] { return idiom }
+        }
         return cache.object(forKey: cacheKey as NSString) as String?
     }
 

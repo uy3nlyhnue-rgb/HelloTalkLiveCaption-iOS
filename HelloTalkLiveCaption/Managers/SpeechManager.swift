@@ -17,6 +17,58 @@ enum AudioInputMode: Int, CaseIterable {
     }
 }
 
+enum SourceLanguage: Int, CaseIterable {
+    case english = 0
+    case chinese = 1
+    case japanese = 2
+    case korean = 3
+
+    var speechLocaleId: String {
+        switch self {
+        case .english: return "en-US"
+        case .chinese: return "zh-CN"
+        case .japanese: return "ja-JP"
+        case .korean: return "ko-KR"
+        }
+    }
+
+    var translateCode: String {
+        switch self {
+        case .english: return "en"
+        case .chinese: return "zh-CN"
+        case .japanese: return "ja"
+        case .korean: return "ko"
+        }
+    }
+
+    var shortBadge: String {
+        switch self {
+        case .english: return "🇺🇸 EN"
+        case .chinese: return "🇨🇳 ZH"
+        case .japanese: return "🇯🇵 JA"
+        case .korean: return "🇰🇷 KO"
+        }
+    }
+
+    var pttButtonTitle: String {
+        switch self {
+        case .english: return "🎙 Việt→Anh"
+        case .chinese: return "🎙 Việt→Trung"
+        case .japanese: return "🎙 Việt→Nhật"
+        case .korean: return "🎙 Việt→Hàn"
+        }
+    }
+
+    var displayNameVi: String {
+        switch self {
+        case .english: return "Tiếng Anh"
+        case .chinese: return "Tiếng Trung"
+        case .japanese: return "Tiếng Nhật"
+        case .korean: return "Tiếng Hàn"
+        }
+    }
+}
+
 /// Dual-language speech recognizer engineered for iPhone 14 Plus + Bluetooth (Soundcore R50i NC).
 /// - Dynamically converts ReplayKit 16kHz Int16 PCM into Float32 matching SFSpeechAudioBufferRecognitionRequest.nativeAudioFormat.
 /// - Recovers cleanly on AVAudioSession.routeChangeNotification whenever Soundcore R50i NC connects/disconnects.
@@ -24,15 +76,17 @@ enum AudioInputMode: Int, CaseIterable {
 final class SpeechManager: NSObject {
     static let shared = SpeechManager()
 
-    private let enRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private var sourceRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let viRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "vi-VN"))
 
     private let audioEngine = AVAudioEngine()
     private var activeRequest: SFSpeechAudioBufferRecognitionRequest?
     private var activeTask: SFSpeechRecognitionTask?
     private var restartWorkItem: DispatchWorkItem?
+    private var autoRefreshTimer: Timer?
 
     private(set) var inputMode: AudioInputMode = .speakerA2DP
+    private(set) var sourceLanguage: SourceLanguage = .english
     private(set) var isListening = false
     private(set) var isPaused = false
     private(set) var isVietnamesePttActive = false
@@ -62,6 +116,7 @@ final class SpeechManager: NSObject {
     var onBroadcastStateChanged: ((Bool) -> Void)?
     var onRouteChanged: ((String) -> Void)?
     var onSignalLevel: ((Float, Int) -> Void)? // (level 0..1, broadcastPacketCount)
+    var onSystemNotice: ((String) -> Void)?
     var onError: ((String) -> Void)?
 
     private override init() {
@@ -97,6 +152,28 @@ final class SpeechManager: NSObject {
         }
     }
 
+    func setSourceLanguage(_ lang: SourceLanguage) {
+        let changed = (sourceLanguage != lang)
+        sourceLanguage = lang
+        if changed || sourceRecognizer?.locale.identifier != lang.speechLocaleId {
+            sourceRecognizer = SFSpeechRecognizer(locale: Locale(identifier: lang.speechLocaleId))
+        }
+        if changed && isListening && !isVietnamesePttActive {
+            restartRecognitionStream(silent: true)
+        }
+    }
+
+    func restartRecognitionStream(silent: Bool = false) {
+        guard isListening else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isListening, !self.isVietnamesePttActive else { return }
+            self.beginRecognitionTask(forVietnamese: false)
+            if !silent {
+                self.onSystemNotice?("↻ Đã làm mới Mic (\(self.sourceLanguage.shortBadge))")
+            }
+        }
+    }
+
     func currentOutputRouteDescription() -> String {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         return outputs.first?.portName ?? "Loa iPhone"
@@ -126,6 +203,7 @@ final class SpeechManager: NSObject {
 
         isListening = true
         beginRecognitionTask(forVietnamese: false)
+        scheduleAutoRefreshTimer()
 
         if inputMode == .broadcastInternal {
             startSilentKeepAlive()
@@ -137,6 +215,8 @@ final class SpeechManager: NSObject {
     }
 
     func stopListening() {
+        autoRefreshTimer?.invalidate()
+        autoRefreshTimer = nil
         restartWorkItem?.cancel()
         restartWorkItem = nil
         isListening = false
@@ -445,7 +525,7 @@ final class SpeechManager: NSObject {
         activeRequest = req
         audioLock.unlock()
 
-        let recognizer = forVietnamese ? (viRecognizer ?? enRecognizer) : enRecognizer
+        let recognizer = forVietnamese ? (viRecognizer ?? sourceRecognizer) : sourceRecognizer
         activeTask = recognizer?.recognitionTask(with: req) { [weak self] result, error in
             guard let self = self, self.isListening else { return }
             if forVietnamese != self.isVietnamesePttActive { return }
@@ -466,6 +546,17 @@ final class SpeechManager: NSObject {
 
             if (error != nil || result?.isFinal == true) && self.isListening && !self.isVietnamesePttActive {
                 self.scheduleTaskRestart()
+            }
+        }
+    }
+
+    private func scheduleAutoRefreshTimer() {
+        DispatchQueue.main.async { [weak self] in
+            self?.autoRefreshTimer?.invalidate()
+            // Apple SFSpeechRecognitionTask stops cleanly around ~60s; silently renew at 55s
+            self?.autoRefreshTimer = Timer.scheduledTimer(withTimeInterval: 55.0, repeats: true) { [weak self] _ in
+                guard let self = self, self.isListening, !self.isPaused, !self.isVietnamesePttActive else { return }
+                self.beginRecognitionTask(forVietnamese: false)
             }
         }
     }

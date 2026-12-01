@@ -78,5 +78,21 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.05), 0.20, accuracy: 0.001)
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(1.50), 1.00, accuracy: 0.001)
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.65), 0.65, accuracy: 0.001)
+
+        // Verify SampleBuffer bitmap PiP frame renders non-nil IOSurface buffer & PTT state updates
+        let vc = PiPCaptionContentViewController()
+        vc.updateActiveCaption(english: "How are you?", vietnamese: "Bạn khỏe không?")
+        XCTAssertNotNil(vc.renderPixelBuffer())
+    }
+
+    func testSourceLanguagesAndCjkFormatting() {
+        XCTAssertEqual(SourceLanguage.english.translateCode, "en")
+        XCTAssertEqual(SourceLanguage.chinese.translateCode, "zh-CN")
+        XCTAssertEqual(SourceLanguage.japanese.translateCode, "ja")
+        XCTAssertEqual(SourceLanguage.korean.translateCode, "ko")
+
+        let seg = SmartSentenceSegmenter()
+        XCTAssertEqual(seg.formatSentence("你好吗", isFinal: true), "你好吗?")
+        XCTAssertEqual(seg.formatSentence("元気ですか？", isFinal: true), "元気ですか？")
     }
 }

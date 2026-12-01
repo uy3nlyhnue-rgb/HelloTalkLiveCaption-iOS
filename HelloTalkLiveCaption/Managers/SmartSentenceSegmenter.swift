@@ -155,6 +155,10 @@ final class SmartSentenceSegmenter {
 
         guard isFinal else { return text }
 
+        if text.hasSuffix("？") || text.hasSuffix("。") || text.hasSuffix("！") {
+            return text
+        }
+
         text = text.trimmingCharacters(in: CharacterSet(charactersIn: ".?!,"))
         guard !text.isEmpty else { return "" }
 
@@ -163,14 +167,16 @@ final class SmartSentenceSegmenter {
         let firstWord = words.first ?? ""
 
         let isQuestion = (questionStarters.contains(firstWord) && words.count >= 2) ||
-            questionEndings.contains(where: { lower.hasSuffix(" \($0)") || lower == $0 })
+            questionEndings.contains(where: { lower.hasSuffix(" \($0)") || lower == $0 }) ||
+            lower.hasSuffix("嗎") || lower.hasSuffix("吗") || lower.hasSuffix("か")
 
         return isQuestion ? "\(text)?" : "\(text)."
     }
 
     private func schedulePauseCommit(currentTail: [String]) {
         cancelPauseTimer()
-        guard currentTail.count >= minWordsForPauseCommit else { return }
+        let joined = currentTail.joined(separator: " ")
+        guard currentTail.count >= minWordsForPauseCommit || joined.count >= 12 else { return }
 
         let snapshotTail = currentTail
         let snapshotCommitted = committedWordCount
