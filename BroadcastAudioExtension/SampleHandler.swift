@@ -164,8 +164,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func extractInt16Mono16k(from sampleBuffer: CMSampleBuffer) -> Bool {
-        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let srcFormat = AVAudioFormat(cmAudioFormatDescription: formatDesc) else {
+        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer) else {
+            return false
+        }
+        let srcFormat = AVAudioFormat(cmAudioFormatDescription: formatDesc)
+        guard srcFormat.sampleRate > 0 && srcFormat.channelCount > 0 else {
             return false
         }
         let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
@@ -179,7 +182,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             sampleBuffer,
             at: 0,
             frameCount: Int32(frameCount),
-            bufferList: srcBuffer.mutableAudioBufferList
+            into: srcBuffer.mutableAudioBufferList
         )
         guard copyStatus == noErr else { return false }
 
