@@ -44,6 +44,7 @@ final class MainViewController: UIViewController {
     private var lastCommittedEn: String?
     private var lastCommittedVi: String?
     private var historyTurns: [TranscriptTurn] = []
+    private var isTranscriptPinnedToBottom = true
 
     private var selectedWord = ""
     private var selectedWordVi = ""
@@ -327,11 +328,24 @@ final class MainViewController: UIViewController {
 
     private let opacitySlider: UISlider = {
         let sl = UISlider()
-        sl.minimumValue = 0.20
+        sl.minimumValue = 0.0
         sl.maximumValue = 1.0
-        sl.value = 0.84
+        sl.value = 0.72
         sl.tintColor = HTTheme.amber
         return sl
+    }()
+
+    private let scrollToLatestButton: UIButton = {
+        let b = UIButton(type: .system)
+        b.setTitle("↓ Mới nhất", for: .normal)
+        b.setTitleColor(.white, for: .normal)
+        b.backgroundColor = HTTheme.htBlue.withAlphaComponent(0.95)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .bold)
+        b.layer.cornerRadius = 13
+        b.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+        b.isHidden = true
+        b.translatesAutoresizingMaskIntoConstraints = false
+        return b
     }()
 
     // Tap-Word Lookup Tooltip Banner
@@ -493,7 +507,7 @@ final class MainViewController: UIViewController {
         pipSizePreset = ud.object(forKey: "pip_size_preset") as? Int ?? 1
         pipSizeSegment.selectedSegmentIndex = min(max(pipSizePreset, 0), 2)
 
-        let savedOpacity = ud.object(forKey: "pip_opacity") as? Double ?? 0.84
+        let savedOpacity = ud.object(forKey: "pip_opacity") as? Double ?? 0.72
         pipOpacity = PiPCaptionContentViewController.clampOpacity(CGFloat(savedOpacity))
         opacitySlider.value = Float(pipOpacity)
         opacityLabel.text = "Mờ: \(Int(round(pipOpacity * 100)))%"
@@ -593,7 +607,7 @@ final class MainViewController: UIViewController {
         actionRow.addArrangedSubview(toggleButton)
         actionRow.addArrangedSubview(pttButton)
 
-        [headerStack, previewContainer, controlsStack, transcriptScroll, quickReplyScroll, pttBannerLabel, actionRow].forEach {
+        [headerStack, previewContainer, controlsStack, transcriptScroll, scrollToLatestButton, quickReplyScroll, pttBannerLabel, actionRow].forEach {
             view.addSubview($0)
         }
 
@@ -624,6 +638,9 @@ final class MainViewController: UIViewController {
             transcriptScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             transcriptScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             transcriptScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
+
+            scrollToLatestButton.trailingAnchor.constraint(equalTo: transcriptScroll.trailingAnchor, constant: -10),
+            scrollToLatestButton.bottomAnchor.constraint(equalTo: transcriptScroll.bottomAnchor, constant: -10),
 
             transcriptStack.topAnchor.constraint(equalTo: transcriptScroll.contentLayoutGuide.topAnchor, constant: 8),
             transcriptStack.leadingAnchor.constraint(equalTo: transcriptScroll.contentLayoutGuide.leadingAnchor, constant: 8),
@@ -703,6 +720,12 @@ final class MainViewController: UIViewController {
             guard let self = self else { return }
             self.segmenter.onFinal(raw, filterFillers: self.isFilterFillers)
         }
+        SpeechManager.shared.onBeforeTaskRenewal = { [weak self] in
+            guard let self = self else { return }
+            self.segmenter.commitPendingBeforeTaskRenewal(filterFillers: self.isFilterFillers)
+        }
+        transcriptScroll.delegate = self
+        scrollToLatestButton.addTarget(self, action: #selector(onScrollToLatestTapped), for: .touchUpInside)
         SpeechManager.shared.onSpeakerTurnPause = { [weak self] in
             self?.pendingTurnBreak = true
         }
@@ -1004,7 +1027,7 @@ final class MainViewController: UIViewController {
 
         let previewVi = (displayMode != .originalOnly) ? (currentActiveVi.isEmpty ? "..." : currentActiveVi) : ""
         historyTurns.append(TranscriptTurn(english: finalEn, vietnamese: previewVi, accentColor: accent, speakerTag: speaker))
-        if historyTurns.count > 24 { historyTurns.removeFirst() }
+        if historyTurns.count > 60 { historyTurns.removeFirst() }
 
         PiPManager.shared.contentVC.pushCommittedSentence(
             english: finalEn,
@@ -1048,16 +1071,32 @@ final class MainViewController: UIViewController {
     }
 
     private func renderTranscriptHistory() {
+        let prevOffset = transcriptScroll.contentOffset
         transcriptStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for turn in historyTurns {
             transcriptStack.addArrangedSubview(buildHelloTalkCaptionCard(turn))
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let sv = self?.transcriptScroll else { return }
-            let bottomOffset = CGPoint(x: 0, y: max(0, sv.contentSize.height - sv.bounds.height + 10))
-            sv.setContentOffset(bottomOffset, animated: true)
+            guard let self = self else { return }
+            let sv = self.transcriptScroll
+            if self.isTranscriptPinnedToBottom {
+                let bottomOffset = CGPoint(x: 0, y: max(0, sv.contentSize.height - sv.bounds.height + 10))
+                sv.setContentOffset(bottomOffset, animated: true)
+                self.scrollToLatestButton.isHidden = true
+            } else {
+                let maxOffsetY = max(0, sv.contentSize.height - sv.bounds.height)
+                sv.setContentOffset(CGPoint(x: 0, y: min(prevOffset.y, maxOffsetY)), animated: false)
+                self.scrollToLatestButton.isHidden = false
+            }
         }
+    }
+
+    @objc private func onScrollToLatestTapped() {
+        isTranscriptPinnedToBottom = true
+        scrollToLatestButton.isHidden = true
+        let bottomOffset = CGPoint(x: 0, y: max(0, transcriptScroll.contentSize.height - transcriptScroll.bounds.height + 10))
+        transcriptScroll.setContentOffset(bottomOffset, animated: true)
     }
 
     private func buildHelloTalkCaptionCard(_ turn: TranscriptTurn) -> UIView {
@@ -1322,6 +1361,20 @@ final class MainViewController: UIViewController {
         TranslationManager.shared.translateViToTarget(vietnameseText: viSpoken) { [weak self] targetText in
             self?.pttBannerLabel.text = "💬 Đọc (\(lang.shortBadge)): \(targetText)"
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: false, spokenText: nil, translatedTarget: targetText)
+        }
+    }
+}
+
+extension MainViewController: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === transcriptScroll else { return }
+        let distFromBottom = scrollView.contentSize.height - (scrollView.contentOffset.y + scrollView.bounds.height)
+        if scrollView.contentSize.height <= scrollView.bounds.height + 20 || distFromBottom <= 60 {
+            isTranscriptPinnedToBottom = true
+            scrollToLatestButton.isHidden = true
+        } else if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
+            isTranscriptPinnedToBottom = false
+            scrollToLatestButton.isHidden = false
         }
     }
 }

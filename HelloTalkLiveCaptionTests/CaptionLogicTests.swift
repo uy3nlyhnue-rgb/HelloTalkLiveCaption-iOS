@@ -60,12 +60,18 @@ final class CaptionLogicTests: XCTestCase {
         let large = PiPCaptionContentViewController.sizeForPreset(2)
 
         XCTAssertTrue(small.height < medium.height && medium.height < large.height)
-        XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.05), 0.20, accuracy: 0.001)
+        XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(-0.2), 0.00, accuracy: 0.001)
+        XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.05), 0.05, accuracy: 0.001)
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(1.50), 1.00, accuracy: 0.001)
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.65), 0.65, accuracy: 0.001)
 
-        // Verify HelloTalk CC display modes & SampleBuffer bitmap frame rendering
+        // Verify HelloTalk CC display modes & SampleBuffer bitmap frame rendering (including 0% transparency & 4-turn Large stack)
         let vc = PiPCaptionContentViewController()
+        vc.applySizePreset(2)
+        vc.applyOpacity(0.0)
+        for i in 1...4 {
+            vc.pushCommittedSentence(english: "Sentence number \(i)", vietnamese: "Câu số \(i)", previousEn: nil, previousVi: nil)
+        }
         vc.setDisplayMode(.vietnameseOnly)
         XCTAssertEqual(vc.displayMode, .vietnameseOnly)
         XCTAssertTrue(vc.isTranslateVisible)
@@ -75,6 +81,17 @@ final class CaptionLogicTests: XCTestCase {
         vc.setSourceBadge("🇯🇵 JA")
         vc.updateActiveCaption(english: "How are you?", vietnamese: "Bạn khỏe không?")
         XCTAssertNotNil(vc.renderPixelBuffer())
+    }
+
+    func testSegmenterCommitPendingBeforeTaskRenewal() {
+        let seg = SmartSentenceSegmenter()
+        var committed: [String] = []
+        seg.onSentenceCommitted = { committed.append($0) }
+
+        seg.onPartial("how long have you been learning", filterFillers: true)
+        seg.commitPendingBeforeTaskRenewal(filterFillers: true)
+
+        XCTAssertEqual(committed, ["How long have you been learning?"])
     }
 
     func testAudioRingBridgeWriteReadRoundtrip() {

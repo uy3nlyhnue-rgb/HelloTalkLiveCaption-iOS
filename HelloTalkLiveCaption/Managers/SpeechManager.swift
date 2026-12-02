@@ -83,8 +83,13 @@ final class SpeechManager: NSObject {
     private let audioEngine = AVAudioEngine()
     private var activeRequest: SFSpeechAudioBufferRecognitionRequest?
     private var activeTask: SFSpeechRecognitionTask?
+    private var taskGeneration: UInt64 = 0
+    private var taskStartedTime = Date()
+    private var lastSpeechCallbackTime = Date()
+    private var lastActiveAudioEnergyTime = Date.distantPast
     private var restartWorkItem: DispatchWorkItem?
-    private var autoRefreshTimer: Timer?
+    private var watchdogTimer: DispatchSourceTimer?
+    private let watchdogQueue = DispatchQueue(label: "ht.speech.watchdog")
 
     private(set) var inputMode: AudioInputMode = .speakerA2DP
     private(set) var sourceLanguage: SourceLanguage = .english
@@ -121,6 +126,7 @@ final class SpeechManager: NSObject {
 
     var onPartialSpeech: ((String) -> Void)?
     var onFinalSpeech: ((String) -> Void)?
+    var onBeforeTaskRenewal: (() -> Void)?
     var onSpeakerTurnPause: (() -> Void)?
     var onVietnamesePttPartial: ((String) -> Void)?
     var onBroadcastStateChanged: ((Bool) -> Void)?
@@ -252,7 +258,7 @@ final class SpeechManager: NSObject {
 
         isListening = true
         beginRecognitionTask(forVietnamese: false)
-        scheduleAutoRefreshTimer()
+        startWatchdogTimer()
 
         if inputMode == .broadcastInternal {
             requestLocalNetworkAuthorization()
@@ -265,8 +271,7 @@ final class SpeechManager: NSObject {
     }
 
     func stopListening() {
-        autoRefreshTimer?.invalidate()
-        autoRefreshTimer = nil
+        stopWatchdogTimer()
         restartWorkItem?.cancel()
         restartWorkItem = nil
         isListening = false
@@ -274,6 +279,7 @@ final class SpeechManager: NSObject {
         isVietnamesePttActive = false
 
         audioLock.lock()
+        taskGeneration &+= 1
         broadcastPacketsReceived = 0
         activeTask?.cancel()
         activeTask = nil
@@ -521,6 +527,11 @@ final class SpeechManager: NSObject {
             }
             if !isComplete && error == nil && self.isListening {
                 self.receiveTcpChunk(from: conn)
+            } else {
+                self.audioLock.lock()
+                self.tcpConnections.removeAll { $0 === conn }
+                self.audioLock.unlock()
+                conn.cancel()
             }
         }
     }
@@ -686,20 +697,36 @@ final class SpeechManager: NSObject {
     private func beginRecognitionTask(forVietnamese: Bool) {
         restartWorkItem?.cancel()
         audioLock.lock()
-        activeTask?.cancel()
+        taskGeneration &+= 1
+        let myGeneration = taskGeneration
+        let oldTask = activeTask
+        let oldReq = activeRequest
         activeTask = nil
-        activeRequest?.endAudio()
+        activeRequest = nil
+
+        let now = Date()
+        taskStartedTime = now
+        lastSpeechCallbackTime = now
 
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
-        // Allow Apple hybrid recognition (cloud + on-device) for maximum stability with synthetic ReplayKit audio
         req.requiresOnDeviceRecognition = false
         activeRequest = req
         audioLock.unlock()
 
+        oldReq?.endAudio()
+        oldTask?.cancel()
+
         let recognizer = forVietnamese ? (viRecognizer ?? sourceRecognizer) : sourceRecognizer
-        activeTask = recognizer?.recognitionTask(with: req) { [weak self] result, error in
+        let newTask = recognizer?.recognitionTask(with: req) { [weak self] result, error in
             guard let self = self, self.isListening else { return }
+            self.audioLock.lock()
+            let isCurrentGen = (self.taskGeneration == myGeneration)
+            if isCurrentGen && result != nil {
+                self.lastSpeechCallbackTime = Date()
+            }
+            self.audioLock.unlock()
+            guard isCurrentGen else { return }
             if forVietnamese != self.isVietnamesePttActive { return }
 
             if let res = result {
@@ -717,30 +744,67 @@ final class SpeechManager: NSObject {
             }
 
             if (error != nil || result?.isFinal == true) && self.isListening && !self.isVietnamesePttActive {
-                self.scheduleTaskRestart()
+                self.scheduleTaskRestart(expectedGeneration: myGeneration)
             }
         }
+
+        audioLock.lock()
+        if taskGeneration == myGeneration {
+            activeTask = newTask
+        } else {
+            newTask?.cancel()
+        }
+        audioLock.unlock()
     }
 
-    private func scheduleAutoRefreshTimer() {
-        DispatchQueue.main.async { [weak self] in
-            self?.autoRefreshTimer?.invalidate()
-            // Apple SFSpeechRecognitionTask stops cleanly around ~60s; silently renew at 55s
-            self?.autoRefreshTimer = Timer.scheduledTimer(withTimeInterval: 55.0, repeats: true) { [weak self] _ in
+    private func startWatchdogTimer() {
+        stopWatchdogTimer()
+        let timer = DispatchSource.makeTimerSource(queue: watchdogQueue)
+        timer.schedule(deadline: .now() + 3.0, repeating: 3.0)
+        timer.setEventHandler { [weak self] in
+            guard let self = self, self.isListening, !self.isPaused, !self.isVietnamesePttActive else { return }
+            let now = Date()
+            self.audioLock.lock()
+            let age = now.timeIntervalSince(self.taskStartedTime)
+            let audioIdle = now.timeIntervalSince(self.lastActiveAudioEnergyTime)
+            let speechIdle = now.timeIntervalSince(self.lastSpeechCallbackTime)
+            self.audioLock.unlock()
+
+            // Renew cleanly every 28s OR if audio has been active while SFSpeechRecognizer stalled >= 8s
+            let periodicDue = age >= 28.0
+            let silentStall = (audioIdle < 3.0 && speechIdle >= 8.0 && age >= 8.0)
+            guard periodicDue || silentStall else { return }
+
+            DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.isListening, !self.isPaused, !self.isVietnamesePttActive else { return }
+                self.onBeforeTaskRenewal?()
+                self.audioLock.lock()
+                self.nativeConverter = nil
+                self.audioLock.unlock()
                 self.beginRecognitionTask(forVietnamese: false)
             }
         }
+        watchdogTimer = timer
+        timer.resume()
     }
 
-    private func scheduleTaskRestart() {
+    private func stopWatchdogTimer() {
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
+    }
+
+    private func scheduleTaskRestart(expectedGeneration: UInt64) {
         restartWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self = self, self.isListening, !self.isVietnamesePttActive else { return }
+            self.audioLock.lock()
+            let stillSame = (self.taskGeneration == expectedGeneration)
+            self.audioLock.unlock()
+            guard stillSame else { return }
             self.beginRecognitionTask(forVietnamese: false)
         }
         restartWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
     }
 
     private func evaluateFloatEnergyTurn(buffer: AVAudioPCMBuffer) {
@@ -768,6 +832,9 @@ final class SpeechManager: NSObject {
         let now = Date()
         if rms > threshold {
             lastVoiceTimestamp = now
+            audioLock.lock()
+            lastActiveAudioEnergyTime = now
+            audioLock.unlock()
             turnSilenceFired = false
         } else if !turnSilenceFired && now.timeIntervalSince(lastVoiceTimestamp) > 1.4 {
             turnSilenceFired = true

@@ -57,6 +57,7 @@ final class SmartSentenceSegmenter {
     }
 
     func onPartial(_ rawPartial: String, filterFillers: Bool = true) {
+        lastRawPartial = rawPartial
         let cleaned = cleanFillers(rawPartial, enabled: filterFillers)
         guard !cleaned.isEmpty else { return }
 
@@ -92,6 +93,7 @@ final class SmartSentenceSegmenter {
 
     func onFinal(_ rawFinal: String, filterFillers: Bool = true) {
         cancelPauseTimer()
+        lastRawPartial = ""
         let cleaned = cleanFillers(rawFinal, enabled: filterFillers)
         let allWords = cleaned.isEmpty ? [] : cleaned.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
 
@@ -119,6 +121,26 @@ final class SmartSentenceSegmenter {
     func reset() {
         cancelPauseTimer()
         committedWordCount = 0
+        lastRawPartial = ""
+    }
+
+    private var lastRawPartial = ""
+
+    /// Flushes any uncommitted active phrase cleanly right before SFSpeechRecognitionTask
+    /// silently renews at 30s so no words are lost or duplicated across task boundaries.
+    func commitPendingBeforeTaskRenewal(filterFillers: Bool = true) {
+        cancelPauseTimer()
+        let cleaned = cleanFillers(lastRawPartial, enabled: filterFillers)
+        let allWords = cleaned.isEmpty ? [] : cleaned.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        if !allWords.isEmpty && allWords.count > committedWordCount {
+            let tail = Array(allWords.dropFirst(committedWordCount))
+            let sentence = formatSentence(tail.joined(separator: " "), isFinal: true)
+            if !sentence.isEmpty {
+                onSentenceCommitted?(sentence)
+            }
+        }
+        committedWordCount = 0
+        lastRawPartial = ""
     }
 
     func findBestSplitIndex(in words: [String]) -> Int {
