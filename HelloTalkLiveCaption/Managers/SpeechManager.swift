@@ -114,6 +114,9 @@ final class SpeechManager: NSObject {
     private var tcpConnections: [NWConnection] = []
     private let tcpQueue = DispatchQueue(label: "ht.speech.tcp")
     private var tcpLeftoverByte: UInt8?
+    private var tcpBindRetryCount = 0
+    private var pttAutoFinishWorkItem: DispatchWorkItem?
+    private var pttMaxTimeoutWorkItem: DispatchWorkItem?
     private let float16kFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)
     private var nativeConverter: AVAudioConverter?
     private var nativeTargetFormat: AVAudioFormat?
@@ -129,6 +132,7 @@ final class SpeechManager: NSObject {
     var onBeforeTaskRenewal: (() -> Void)?
     var onSpeakerTurnPause: (() -> Void)?
     var onVietnamesePttPartial: ((String) -> Void)?
+    var onVietnamesePttAutoFinish: (() -> Void)?
     var onBroadcastStateChanged: ((Bool) -> Void)?
     var onBroadcastDiagnostic: ((String) -> Void)?
     var onRouteChanged: ((String) -> Void)?
@@ -344,8 +348,9 @@ final class SpeechManager: NSObject {
         isPaused = paused
     }
 
-    func startVietnamesePtt() {
+    func startVietnamesePtt(autoFinishOnSilence: Bool = false) {
         guard isListening else { return }
+        cancelPttAutoTimers()
         latestViPttTranscript = ""
         isVietnamesePttActive = true
         if inputMode == .broadcastInternal {
@@ -354,9 +359,18 @@ final class SpeechManager: NSObject {
             try? startAudioEngineCapture()
         }
         beginRecognitionTask(forVietnamese: true)
+        if autoFinishOnSilence {
+            let maxItem = DispatchWorkItem { [weak self] in
+                guard let self = self, self.isVietnamesePttActive else { return }
+                self.onVietnamesePttAutoFinish?()
+            }
+            pttMaxTimeoutWorkItem = maxItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12.0, execute: maxItem)
+        }
     }
 
     func finishVietnamesePtt() -> String {
+        cancelPttAutoTimers()
         let captured = latestViPttTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         latestViPttTranscript = ""
         isVietnamesePttActive = false
@@ -371,11 +385,32 @@ final class SpeechManager: NSObject {
         return captured
     }
 
+    private func cancelPttAutoTimers() {
+        pttAutoFinishWorkItem?.cancel()
+        pttAutoFinishWorkItem = nil
+        pttMaxTimeoutWorkItem?.cancel()
+        pttMaxTimeoutWorkItem = nil
+    }
+
+    private func schedulePttSilenceAutoFinish() {
+        guard pttMaxTimeoutWorkItem != nil else { return }
+        pttAutoFinishWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isVietnamesePttActive else { return }
+            self.onVietnamesePttAutoFinish?()
+        }
+        pttAutoFinishWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: item)
+    }
+
     // MARK: - AVAudioSession Configuration
 
     private func configureAudioSession(forVietnamesePtt: Bool) throws {
         let session = AVAudioSession.sharedInstance()
-        let effectiveMode: AudioInputMode = forVietnamesePtt ? .speakerA2DP : inputMode
+        let hasBluetoothMic = session.availableInputs?.contains(where: { $0.portType == .bluetoothHFP }) == true
+        let effectiveMode: AudioInputMode = forVietnamesePtt
+            ? (hasBluetoothMic ? .bluetoothHfpMic : .speakerA2DP)
+            : inputMode
 
         switch effectiveMode {
         case .broadcastInternal:
@@ -480,14 +515,30 @@ final class SpeechManager: NSObject {
     private func startTcpListener() {
         stopTcpListener()
         tcpLeftoverByte = nil
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
         guard let port = NWEndpoint.Port(rawValue: tcpPort),
-              let listener = try? NWListener(using: .tcp, on: port) else { return }
+              let listener = try? NWListener(using: params, on: port) else { return }
 
         listener.stateUpdateHandler = { [weak self] state in
-            if case .failed(let err) = state {
-                DispatchQueue.main.async {
-                    self?.onBroadcastDiagnostic?("⚠ Lỗi máy chủ TCP cục bộ: \(err.localizedDescription)")
+            guard let self = self else { return }
+            switch state {
+            case .ready:
+                self.tcpBindRetryCount = 0
+            case .failed(let err):
+                if self.isListening && self.inputMode == .broadcastInternal && self.tcpBindRetryCount < 3 {
+                    self.tcpBindRetryCount += 1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                        guard let self = self, self.isListening, self.inputMode == .broadcastInternal else { return }
+                        self.startTcpListener()
+                    }
+                } else {
+                    DispatchQueue.main.async {
+                        self.onBroadcastDiagnostic?("⚠ TCP: \(err.localizedDescription)")
+                    }
                 }
+            default:
+                break
             }
         }
         listener.newConnectionHandler = { [weak self] conn in
@@ -733,7 +784,12 @@ final class SpeechManager: NSObject {
                 let text = res.bestTranscription.formattedString
                 if forVietnamese {
                     self.latestViPttTranscript = text
-                    DispatchQueue.main.async { self.onVietnamesePttPartial?(text) }
+                    DispatchQueue.main.async {
+                        self.onVietnamesePttPartial?(text)
+                        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            self.schedulePttSilenceAutoFinish()
+                        }
+                    }
                 } else if !self.isPaused {
                     if res.isFinal {
                         DispatchQueue.main.async { self.onFinalSpeech?(text) }

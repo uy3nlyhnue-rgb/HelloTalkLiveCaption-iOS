@@ -172,6 +172,42 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertTrue(extId?.contains("BroadcastAudioExtension") == true)
     }
 
+    func testPhoneticHelperEnglishAndCjk() {
+        let enGuide = PhoneticHelper.shared.formatPronunciation(
+            targetText: "Divide the collection into smaller pieces.",
+            language: .english,
+            remoteTransliteration: nil
+        )
+        XCTAssertEqual(enGuide, "đi-vai đơ cờ-léc-shần in-tu xờ-mo-lơ pi-xịt")
+
+        let zhGuide = PhoneticHelper.shared.formatPronunciation(
+            targetText: "你好吗",
+            language: .chinese,
+            remoteTransliteration: "Nǐ hǎo ma"
+        )
+        XCTAssertEqual(zhGuide, "Nǐ hǎo ma")
+    }
+
+    func testPiPCompactHeightsAndTwoLineDocBanner() {
+        XCTAssertEqual(PiPCaptionContentViewController.sizeForPreset(0).height, 140)
+        XCTAssertEqual(PiPCaptionContentViewController.sizeForPreset(1).height, 192)
+        XCTAssertEqual(PiPCaptionContentViewController.sizeForPreset(2).height, 248)
+
+        let vc = PiPCaptionContentViewController()
+        vc.applySizePreset(2)
+        vc.applyFontSize(23)
+        vc.updateVietnamesePttState(
+            isListening: false,
+            spokenText: nil,
+            translatedTarget: "Divide the collection into smaller pieces",
+            phoneticGuide: "đi-vai đơ cờ-léc-shần in-tu xờ-mo-lơ pi-xịt"
+        )
+        for i in 1...5 {
+            vc.pushCommittedSentence(english: "Turn \(i)", vietnamese: "Lượt \(i)", previousEn: nil, previousVi: nil)
+        }
+        XCTAssertNotNil(vc.renderPixelBuffer())
+    }
+
     func testSourceLanguagesAndCjkFormatting() {
         XCTAssertEqual(SourceLanguage.english.translateCode, "en")
         XCTAssertEqual(SourceLanguage.chinese.translateCode, "zh-CN")

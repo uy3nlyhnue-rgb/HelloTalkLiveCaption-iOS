@@ -31,6 +31,7 @@ final class MainViewController: UIViewController {
     private var isPaused = false
     private var displayMode: CaptionDisplayMode = .bilingual
     private var isFilterFillers = true
+    private var isAutoSpeakPtt = false
     private var themeIndex = 0
     private var fontSizePt: CGFloat = 17
     private var pipSizePreset = 1
@@ -267,6 +268,7 @@ final class MainViewController: UIViewController {
 
     private lazy var btnTheme = makeChipBtn("🎨", color: .white)
     private lazy var btnFilter = makeChipBtn("🧹 Lọc", color: HTTheme.skyCyan)
+    private lazy var btnAutoSpeak = makeChipBtn("🔊 Mẫu", color: HTTheme.textMuted)
     private lazy var btnPause = makeChipBtn("⏸", color: .white)
     private lazy var btnCopyAll = makeChipBtn("📋", color: .white)
     private lazy var btnClear = makeChipBtn("🗑", color: HTTheme.coral)
@@ -522,6 +524,7 @@ final class MainViewController: UIViewController {
         displayModeSegment.selectedSegmentIndex = displayMode.rawValue
 
         isFilterFillers = ud.object(forKey: "filter_fillers") as? Bool ?? true
+        isAutoSpeakPtt = ud.bool(forKey: "auto_speak_ptt")
 
         let savedLang = SourceLanguage(rawValue: ud.integer(forKey: "source_lang")) ?? .english
         SpeechManager.shared.setSourceLanguage(savedLang)
@@ -584,7 +587,7 @@ final class MainViewController: UIViewController {
         signalMeterRow.addArrangedSubview(btnRefreshMic)
         signalProgress.widthAnchor.constraint(equalToConstant: 80).isActive = true
 
-        [btnTheme, btnFilter, btnPause, btnCopyAll, btnClear].forEach {
+        [btnTheme, btnFilter, btnAutoSpeak, btnPause, btnCopyAll, btnClear].forEach {
             controlStrip.addArrangedSubview($0)
         }
 
@@ -700,6 +703,7 @@ final class MainViewController: UIViewController {
 
         btnTheme.addTarget(self, action: #selector(onThemeTapped), for: .touchUpInside)
         btnFilter.addTarget(self, action: #selector(onFilterTapped), for: .touchUpInside)
+        btnAutoSpeak.addTarget(self, action: #selector(onAutoSpeakTapped), for: .touchUpInside)
         btnPause.addTarget(self, action: #selector(onPauseTapped), for: .touchUpInside)
         btnCopyAll.addTarget(self, action: #selector(onCopyAllTapped), for: .touchUpInside)
         btnClear.addTarget(self, action: #selector(onClearTapped), for: .touchUpInside)
@@ -748,12 +752,17 @@ final class MainViewController: UIViewController {
             self.signalStatusLabel.textColor = msg.hasPrefix("⚠") ? HTTheme.coral : HTTheme.greenLive
             self.pttBannerLabel.isHidden = false
             self.pttBannerLabel.text = msg
-            PiPManager.shared.contentVC.updateRouteBadge(msg)
+            let concise = msg.count > 34 ? String(msg.prefix(32)) + "…" : msg
+            PiPManager.shared.contentVC.updateRouteBadge(concise)
         }
         SpeechManager.shared.onVietnamesePttPartial = { [weak self] viText in
             self?.pttBannerLabel.isHidden = false
             self?.pttBannerLabel.text = "🎙 Đang nghe: \"\(viText)\""
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: viText, translatedTarget: nil)
+        }
+        SpeechManager.shared.onVietnamesePttAutoFinish = { [weak self] in
+            guard let self = self, self.isPttHandsFree else { return }
+            self.finishVietnamesePttCapture()
         }
         SpeechManager.shared.onError = { [weak self] err in
             self?.pttBannerLabel.isHidden = false
@@ -809,6 +818,8 @@ final class MainViewController: UIViewController {
     private func refreshControlStripUI() {
         btnFilter.setTitle(isFilterFillers ? "🧹 Lọc" : "🧹 Tắt", for: .normal)
         btnFilter.setTitleColor(isFilterFillers ? HTTheme.skyCyan : HTTheme.textMuted, for: .normal)
+        btnAutoSpeak.setTitle(isAutoSpeakPtt ? "🔊 Mẫu" : "🔇 Mẫu", for: .normal)
+        btnAutoSpeak.setTitleColor(isAutoSpeakPtt ? HTTheme.greenLive : HTTheme.textMuted, for: .normal)
         btnPause.setTitle(isPaused ? "▶" : "⏸", for: .normal)
         btnPause.setTitleColor(isPaused ? HTTheme.greenLive : .white, for: .normal)
     }
@@ -882,11 +893,9 @@ final class MainViewController: UIViewController {
         }
         alert.addAction(UIAlertAction(title: "Việt → \(lang.shortBadge)", style: .default) { [weak self] _ in
             guard let text = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
-            TranslationManager.shared.translateViToTarget(vietnameseText: text) { translated in
+            TranslationManager.shared.translateViToTargetWithPhonetic(vietnameseText: text) { translated, phonetic in
                 UIPasteboard.general.string = translated
-                self?.pttBannerLabel.isHidden = false
-                self?.pttBannerLabel.text = "📋 Đã dịch & chép: \(translated)"
-                PiPManager.shared.contentVC.updateVietnamesePttState(isListening: false, spokenText: nil, translatedTarget: translated)
+                self?.presentTranslatedReply(translated, phonetic: phonetic, language: lang)
             }
         })
         alert.addAction(UIAlertAction(title: "\(lang.shortBadge) → Việt", style: .default) { [weak self] _ in
@@ -938,6 +947,16 @@ final class MainViewController: UIViewController {
         isFilterFillers.toggle()
         UserDefaults.standard.set(isFilterFillers, forKey: "filter_fillers")
         refreshControlStripUI()
+    }
+
+    @objc private func onAutoSpeakTapped() {
+        isAutoSpeakPtt.toggle()
+        UserDefaults.standard.set(isAutoSpeakPtt, forKey: "auto_speak_ptt")
+        refreshControlStripUI()
+        pttBannerLabel.isHidden = false
+        pttBannerLabel.text = isAutoSpeakPtt
+            ? "🔊 Đã BẬT tự đọc mẫu tiếng nước ngoài vào tai nghe khi nói Việt→Anh"
+            : "🔇 Đã TẮT tự đọc mẫu (chỉ hiện chữ & phiên âm)"
     }
 
     @objc private func onPauseTapped() {
@@ -1325,7 +1344,7 @@ final class MainViewController: UIViewController {
             pttButton.setTitle("⏹ Bấm để dịch", for: .normal)
             pttButton.backgroundColor = HTTheme.coral
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
-            SpeechManager.shared.startVietnamesePtt()
+            SpeechManager.shared.startVietnamesePtt(autoFinishOnSilence: true)
         }
     }
 
@@ -1358,9 +1377,27 @@ final class MainViewController: UIViewController {
 
         pttBannerLabel.isHidden = false
         pttBannerLabel.text = "⚡ Đang dịch: \"\(viSpoken)\"..."
-        TranslationManager.shared.translateViToTarget(vietnameseText: viSpoken) { [weak self] targetText in
-            self?.pttBannerLabel.text = "💬 Đọc (\(lang.shortBadge)): \(targetText)"
-            PiPManager.shared.contentVC.updateVietnamesePttState(isListening: false, spokenText: nil, translatedTarget: targetText)
+        TranslationManager.shared.translateViToTargetWithPhonetic(vietnameseText: viSpoken) { [weak self] targetText, phonetic in
+            self?.presentTranslatedReply(targetText, phonetic: phonetic, language: lang)
+        }
+    }
+
+    private func presentTranslatedReply(_ targetText: String, phonetic: String, language: SourceLanguage) {
+        pttBannerLabel.isHidden = false
+        pttBannerLabel.text = phonetic.isEmpty
+            ? "💬 ĐỌC (\(language.shortBadge)): \(targetText)"
+            : "💬 ĐỌC (\(language.shortBadge)): \(targetText)\n🗣 \(phonetic)"
+        PiPManager.shared.contentVC.updateVietnamesePttState(
+            isListening: false,
+            spokenText: nil,
+            translatedTarget: targetText,
+            phoneticGuide: phonetic
+        )
+        if isAutoSpeakPtt {
+            let utter = AVSpeechUtterance(string: targetText)
+            utter.voice = AVSpeechSynthesisVoice(language: language.speechLocaleId)
+            utter.rate = 0.48
+            ttsSynth.speak(utter)
         }
     }
 }

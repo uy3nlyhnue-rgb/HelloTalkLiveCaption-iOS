@@ -61,6 +61,7 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var activeViText = "Sẵn sàng nghe & dịch tiếng Việt..."
     private(set) var quickReplyText = ""
     private(set) var pttStatusText = ""
+    private(set) var pttPhoneticText = ""
     private(set) var isPttActiveBanner = false
 
     private(set) var displayMode: CaptionDisplayMode = .bilingual
@@ -75,9 +76,9 @@ final class PiPCaptionContentViewController: UIViewController {
 
     static func sizeForPreset(_ preset: Int) -> CGSize {
         switch preset {
-        case 0: return CGSize(width: 400, height: 162) // Nhỏ
-        case 2: return CGSize(width: 460, height: 344) // Lớn (xếp tới 4 câu gần nhất)
-        default: return CGSize(width: 440, height: 236) // Vừa
+        case 0: return CGSize(width: 400, height: 140) // Nhỏ
+        case 2: return CGSize(width: 460, height: 248) // Lớn (gọn đẹp không che app, dồn sát đáy)
+        default: return CGSize(width: 440, height: 192) // Vừa
         }
     }
 
@@ -184,17 +185,20 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
-    func updateVietnamesePttState(isListening: Bool, spokenText: String?, translatedTarget: String?) {
+    func updateVietnamesePttState(isListening: Bool, spokenText: String?, translatedTarget: String?, phoneticGuide: String? = nil) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.isPttActiveBanner = isListening
             if isListening {
-                let preview = (spokenText?.isEmpty == false) ? "\"\(spokenText!)\"" : "Hãy nói tiếng Việt..."
-                self.pttStatusText = "🔴 ĐANG NGHE VIỆT (chạm ↻15 để dịch): \(preview)"
+                let preview = (spokenText?.isEmpty == false) ? "\"\(spokenText!)\"" : "Đang nghe tiếng Việt (ngừng 1.8s tự dịch)..."
+                self.pttStatusText = "🔴 NÓI VIỆT: \(preview)"
+                self.pttPhoneticText = ""
             } else if let target = translatedTarget, !target.isEmpty {
                 self.pttStatusText = "💬 ĐỌC: \(target)"
+                self.pttPhoneticText = phoneticGuide?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             } else {
                 self.pttStatusText = ""
+                self.pttPhoneticText = ""
             }
             self.onStateUpdated?()
         }
@@ -208,6 +212,7 @@ final class PiPCaptionContentViewController: UIViewController {
             self.activeViText = "Bản dịch tiếng Việt sẽ hiện ở đây"
             self.quickReplyText = ""
             self.pttStatusText = ""
+            self.pttPhoneticText = ""
             self.isPttActiveBanner = false
             self.onStateUpdated?()
         }
@@ -344,12 +349,14 @@ final class PiPCaptionContentViewController: UIViewController {
         ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: contentW - 28, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         curY += 18
 
-        // 2. Active Vietnamese PTT Banner
+        // 2. Active Vietnamese PTT Banner (clean 1-line listening OR 2-line ĐỌC + Phiên âm)
         if !pttStatusText.isEmpty {
+            let hasPhonetic = !pttPhoneticText.isEmpty && !isPttActiveBanner
+            let bannerH: CGFloat = hasPhonetic ? 38 : 23
             let bannerBg = isPttActiveBanner
                 ? UIColor(red: 220/255, green: 38/255, blue: 38/255, alpha: 0.95)
-                : UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.92)
-            let bannerRect = CGRect(x: padX, y: curY, width: contentW, height: 22)
+                : UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.94)
+            let bannerRect = CGRect(x: padX, y: curY, width: contentW, height: bannerH)
             bannerBg.setFill()
             UIBezierPath(roundedRect: bannerRect, cornerRadius: 6).fill()
 
@@ -359,66 +366,33 @@ final class PiPCaptionContentViewController: UIViewController {
                     .font: UIFont.systemFont(ofSize: 11.5, weight: .bold),
                     .foregroundColor: UIColor.white
                 ]
-            ).draw(with: bannerRect.insetBy(dx: 8, dy: 3), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            curY += 25
+            ).draw(with: CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + 3, width: bannerRect.width - 16, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+
+            if hasPhonetic {
+                NSAttributedString(
+                    string: "🗣 Đọc: \(pttPhoneticText)",
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 10.5, weight: .semibold),
+                        .foregroundColor: UIColor(red: 254/255, green: 240/255, blue: 138/255, alpha: 1.0)
+                    ]
+                ).draw(with: CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + 19, width: bannerRect.width - 16, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            }
+            curY += bannerH + 5
         }
 
+        let bodyTop = curY
         let footerH: CGFloat = 19
-        let bodyBottom = logical.height - footerH - 4
+        let bodyBottom = logical.height - footerH - 5
+        let totalAvailH = max(40, bodyBottom - bodyTop)
 
-        // 3. Stacked Recent Committed History (Large = up to 3 previous turns + 1 active = 4 sentences)
-        let maxPrevTurns: Int
-        switch currentSizePreset {
-        case 2: maxPrevTurns = 3
-        case 1: maxPrevTurns = 1
-        default: maxPrevTurns = 0
-        }
+        // 3. Measure Active Live Turn first so it sits flush at bottom (zero black void!)
+        let maxActiveOrigH = (displayMode == .bilingual) ? (totalAvailH * 0.38) : (totalAvailH * 0.65)
+        let maxActiveViH = (displayMode == .vietnameseOnly) ? (totalAvailH * 0.65) : (totalAvailH * 0.36)
 
-        // Exclude the active sentence if it already matches the latest committed entry
-        let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
-        let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
-        let priorSlice = Array(priorPool.suffix(maxPrevTurns))
-
-        let smallOrigFont = UIFont.systemFont(ofSize: max(currentFontSizePt - 4.5, 11), weight: .medium)
-        let smallViFont = UIFont.systemFont(ofSize: max(currentFontSizePt - 5.0, 10.5), weight: .regular)
-
-        for entry in priorSlice {
-            if curY >= bodyBottom - 44 { break }
-            if displayMode != .vietnameseOnly {
-                let attr = NSAttributedString(
-                    string: entry.orig,
-                    attributes: [
-                        .font: smallOrigFont,
-                        .foregroundColor: UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 0.88),
-                        .shadow: shadow
-                    ]
-                )
-                let h = min(16.0, ceil(attr.boundingRect(with: CGSize(width: contentW, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height))
-                attr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: h), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-                curY += h + 1
-            }
-            if displayMode != .originalOnly && !entry.vi.isEmpty && curY < bodyBottom - 36 {
-                let vAttr = NSAttributedString(
-                    string: "🇻🇳 \(entry.vi)",
-                    attributes: [
-                        .font: smallViFont,
-                        .foregroundColor: viColor.withAlphaComponent(0.85),
-                        .shadow: shadow
-                    ]
-                )
-                let h = min(15.0, ceil(vAttr.boundingRect(with: CGSize(width: contentW, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height))
-                vAttr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: h), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-                curY += h + 3
-            } else {
-                curY += 2
-            }
-        }
-
-        // 4. Active Live Turn (Always clearly prioritized at bottom of body)
-        let remainingH = max(34, bodyBottom - curY)
+        var enAttr: NSAttributedString?
+        var enDrawH: CGFloat = 0
         if displayMode != .vietnameseOnly {
-            let enBoxH = (displayMode == .bilingual) ? (remainingH * 0.50) : remainingH
-            let enAttr = NSAttributedString(
+            let attr = NSAttributedString(
                 string: activeEnText,
                 attributes: [
                     .font: UIFont.systemFont(ofSize: currentFontSizePt, weight: .bold),
@@ -426,16 +400,16 @@ final class PiPCaptionContentViewController: UIViewController {
                     .shadow: shadow
                 ]
             )
-            let enBound = enAttr.boundingRect(with: CGSize(width: contentW, height: enBoxH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            let drawnH = min(enBoxH, ceil(enBound.height) + 2)
-            enAttr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: drawnH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            curY += drawnH + 2
+            let b = attr.boundingRect(with: CGSize(width: contentW, height: maxActiveOrigH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            enDrawH = ceil(b.height) + 2
+            enAttr = attr
         }
 
+        var viAttr: NSAttributedString?
+        var viDrawH: CGFloat = 0
         if displayMode != .originalOnly && !activeViText.isEmpty {
-            let viAvail = max(18, bodyBottom - curY)
-            let viSize = (displayMode == .vietnameseOnly) ? currentFontSizePt : max(currentFontSizePt - 1.5, 12)
-            let viAttr = NSAttributedString(
+            let viSize = (displayMode == .vietnameseOnly) ? currentFontSizePt : max(currentFontSizePt - 2.0, 12)
+            let attr = NSAttributedString(
                 string: "🇻🇳 \(activeViText)",
                 attributes: [
                     .font: UIFont.systemFont(ofSize: viSize, weight: .semibold),
@@ -443,7 +417,91 @@ final class PiPCaptionContentViewController: UIViewController {
                     .shadow: shadow
                 ]
             )
-            viAttr.draw(with: CGRect(x: padX, y: curY, width: contentW, height: viAvail), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            let b = attr.boundingRect(with: CGSize(width: contentW, height: maxActiveViH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            viDrawH = ceil(b.height) + 2
+            viAttr = attr
+        }
+
+        let activeGap: CGFloat = (enDrawH > 0 && viDrawH > 0) ? 2 : 0
+        let activeTotalH = enDrawH + activeGap + viDrawH
+        let activeTop = max(bodyTop, bodyBottom - activeTotalH)
+
+        // 4. Pack previous turns bottom-up cleanly inside [bodyTop, activeTop - 5] without clipping glyphs
+        let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
+        let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
+        let smallOrigFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.0, 11), 15), weight: .medium)
+        let smallViFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.5, 10.5), 14.5), weight: .regular)
+
+        struct PreparedBlock {
+            let orig: NSAttributedString?
+            let origH: CGFloat
+            let vi: NSAttributedString?
+            let viH: CGFloat
+            let totalH: CGFloat
+        }
+
+        var prepared: [PreparedBlock] = []
+        var usedPriorH: CGFloat = 0
+        let availPriorH = max(0, activeTop - 5 - bodyTop)
+
+        for entry in priorPool.reversed() {
+            var oAttr: NSAttributedString?
+            var oH: CGFloat = 0
+            if displayMode != .vietnameseOnly {
+                let a = NSAttributedString(
+                    string: entry.orig,
+                    attributes: [
+                        .font: smallOrigFont,
+                        .foregroundColor: UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 0.90),
+                        .shadow: shadow
+                    ]
+                )
+                oH = ceil(a.boundingRect(with: CGSize(width: contentW, height: 42), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height) + 1
+                oAttr = a
+            }
+            var vAttr: NSAttributedString?
+            var vH: CGFloat = 0
+            if displayMode != .originalOnly && !entry.vi.isEmpty {
+                let a = NSAttributedString(
+                    string: "🇻🇳 \(entry.vi)",
+                    attributes: [
+                        .font: smallViFont,
+                        .foregroundColor: viColor.withAlphaComponent(0.86),
+                        .shadow: shadow
+                    ]
+                )
+                vH = ceil(a.boundingRect(with: CGSize(width: contentW, height: 40), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height) + 1
+                vAttr = a
+            }
+            let blockH = oH + vH + 3
+            guard usedPriorH + blockH <= availPriorH else { break }
+            prepared.append(PreparedBlock(orig: oAttr, origH: oH, vi: vAttr, viH: vH, totalH: blockH))
+            usedPriorH += blockH
+            if prepared.count >= 5 { break }
+        }
+
+        // Draw fitted prior turns anchored right above activeTop so zero empty gap sits above or below
+        var drawY = max(bodyTop, activeTop - 4 - usedPriorH)
+        for block in prepared.reversed() {
+            if let oa = block.orig {
+                oa.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.origH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                drawY += block.origH
+            }
+            if let va = block.vi {
+                va.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.viH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                drawY += block.viH
+            }
+            drawY += 3
+        }
+
+        // Draw Active Live Turn anchored at bodyBottom
+        var actY = activeTop
+        if let ea = enAttr {
+            ea.draw(with: CGRect(x: padX, y: actY, width: contentW, height: enDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            actY += enDrawH + activeGap
+        }
+        if let va = viAttr {
+            va.draw(with: CGRect(x: padX, y: actY, width: contentW, height: viDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
 
         // 5. Interactive Footer Bar (Alpha scales cleanly with slider down to 0%)

@@ -28,6 +28,7 @@
 		110019 /* BroadcastAudioExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000003 /* BroadcastAudioExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		110020 /* AudioRingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100020 /* AudioRingBridge.swift */; };
 		110021 /* AudioRingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100020 /* AudioRingBridge.swift */; };
+		110022 /* PhoneticHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100021 /* PhoneticHelper.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -85,6 +86,7 @@
 		100018 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		100019 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		100020 /* AudioRingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRingBridge.swift; sourceTree = "<group>"; };
+		100021 /* PhoneticHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneticHelper.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -172,6 +174,7 @@
 				100013 /* QuickReplyGenerator.swift */,
 				100015 /* VocabularyStore.swift */,
 				100020 /* AudioRingBridge.swift */,
+				100021 /* PhoneticHelper.swift */,
 			);
 			path = Managers;
 			sourceTree = "<group>";
@@ -350,6 +353,7 @@
 				110014 /* VocabularyStore.swift in Sources */,
 				110015 /* VocabularyViewController.swift in Sources */,
 				110020 /* AudioRingBridge.swift in Sources */,
+				110022 /* PhoneticHelper.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -103,15 +103,28 @@ final class TranslationManager {
     }
 
     func translateViToTarget(vietnameseText: String, completion: @escaping (String) -> Void) {
+        translateViToTargetWithPhonetic(vietnameseText: vietnameseText) { translated, _ in
+            completion(translated)
+        }
+    }
+
+    func translateViToTargetWithPhonetic(vietnameseText: String, completion: @escaping (String, String) -> Void) {
         let clean = vietnameseText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        let tl = sourceLanguage.translateCode
+        let lang = sourceLanguage
+        let tl = lang.translateCode
         let key = "vi2\(tl):\(clean)"
+        let romKey = "vi2\(tl)_rm:\(clean)"
         if let cached = cache.object(forKey: key as NSString) as String? {
-            completion(cached)
+            let cachedRm = cache.object(forKey: romKey as NSString) as String?
+            let phonetic = PhoneticHelper.shared.formatPronunciation(targetText: cached, language: lang, remoteTransliteration: cachedRm)
+            completion(cached, phonetic)
             return
         }
-        queryGoogleNMT(text: clean, from: "vi", to: tl, cacheKey: key, completion: completion)
+        queryGoogleNMTWithTranslit(text: clean, from: "vi", to: tl, cacheKey: key, romCacheKey: romKey) { translated, remoteRm in
+            let phonetic = PhoneticHelper.shared.formatPronunciation(targetText: translated, language: lang, remoteTransliteration: remoteRm)
+            completion(translated, phonetic)
+        }
     }
 
     func translateViToEn(vietnameseText: String, completion: @escaping (String) -> Void) {
@@ -127,12 +140,19 @@ final class TranslationManager {
     }
 
     private func queryGoogleNMT(text: String, from sl: String, to tl: String, cacheKey: String?, completion: @escaping (String) -> Void) {
+        queryGoogleNMTWithTranslit(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: nil) { translated, _ in
+            completion(translated)
+        }
+    }
+
+    private func queryGoogleNMTWithTranslit(text: String, from sl: String, to tl: String, cacheKey: String?, romCacheKey: String?, completion: @escaping (String, String?) -> Void) {
         var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
         comps?.queryItems = [
             URLQueryItem(name: "client", value: "gtx"),
             URLQueryItem(name: "sl", value: sl),
             URLQueryItem(name: "tl", value: tl),
             URLQueryItem(name: "dt", value: "t"),
+            URLQueryItem(name: "dt", value: "rm"),
             URLQueryItem(name: "q", value: text)
         ]
         guard let url = comps?.url else { return }
@@ -146,10 +166,20 @@ final class TranslationManager {
                   let segments = root.first as? [[Any]] else { return }
             let joined = segments.compactMap { $0.first as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
             guard !joined.isEmpty else { return }
+            let translitParts = segments.compactMap { seg -> String? in
+                guard seg.count >= 3, seg.first is NSNull else { return nil }
+                return seg[2] as? String
+            }
+            let remoteRm = translitParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             if let ck = cacheKey {
                 self?.cache.setObject(joined as NSString, forKey: ck as NSString)
             }
-            DispatchQueue.main.async { completion(joined) }
+            if let rck = romCacheKey, !remoteRm.isEmpty {
+                self?.cache.setObject(remoteRm as NSString, forKey: rck as NSString)
+            }
+            DispatchQueue.main.async {
+                completion(joined, remoteRm.isEmpty ? nil : remoteRm)
+            }
         }.resume()
     }
 }
