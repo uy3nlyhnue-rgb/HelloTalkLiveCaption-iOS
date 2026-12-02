@@ -477,6 +477,13 @@ final class SpeechManager: NSObject {
         guard let port = NWEndpoint.Port(rawValue: tcpPort),
               let listener = try? NWListener(using: .tcp, on: port) else { return }
 
+        listener.stateUpdateHandler = { [weak self] state in
+            if case .failed(let err) = state {
+                DispatchQueue.main.async {
+                    self?.onBroadcastDiagnostic?("⚠ Lỗi máy chủ TCP cục bộ: \(err.localizedDescription)")
+                }
+            }
+        }
         listener.newConnectionHandler = { [weak self] conn in
             guard let self = self else { return }
             self.audioLock.lock()
@@ -884,6 +891,9 @@ final class SpeechManager: NSObject {
             "com.hellotalk.livecaption.broadcast.ipc.tcp",
             "com.hellotalk.livecaption.broadcast.udp.ok",
             "com.hellotalk.livecaption.broadcast.udp.eperm",
+            "com.hellotalk.livecaption.broadcast.noaudioapp",
+            "com.hellotalk.livecaption.broadcast.audioapp.seen",
+            "com.hellotalk.livecaption.broadcast.formaterr",
             "com.hellotalk.livecaption.broadcast.audio.active",
             "com.hellotalk.livecaption.broadcast.audio.silent"
         ]
@@ -897,6 +907,12 @@ final class SpeechManager: NSObject {
                     let mapped: String
                     if cfName.hasSuffix("udp.eperm") {
                         mapped = "⚠ Bị chặn Mạng cục bộ (EPERM) trên Sideloadly! Thử bật Mạng cục bộ trong Cài đặt hoặc cài qua AltStore/SideStore."
+                    } else if cfName.hasSuffix("noaudioapp") {
+                        mapped = "⚠ Extension TCP OK nhưng iOS KHÔNG gửi âm app (.audioApp) khi đang nối tai nghe/VoIP! Hãy test phát Safari/YouTube hoặc dùng Loa ngoài."
+                    } else if cfName.hasSuffix("formaterr") {
+                        mapped = "⚠ Định dạng âm thanh ReplayKit chưa giải mã được PCM."
+                    } else if cfName.hasSuffix("audioapp.seen") {
+                        mapped = "📡 iOS đã gửi luồng âm thanh (.audioApp) vào Extension..."
                     } else if cfName.hasSuffix("ipc.appgroup") {
                         mapped = "✓ App Group đã kết nối (không cần Mạng cục bộ)! Đang chờ âm thanh..."
                     } else if cfName.hasSuffix("ipc.tcp") {

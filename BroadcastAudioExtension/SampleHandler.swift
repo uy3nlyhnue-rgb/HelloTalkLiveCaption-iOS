@@ -4,29 +4,16 @@ import AVFoundation
 import Network
 import Darwin
 
-/// Captures internal iOS app audio (HelloTalk Voice Room VoIP) via ReplayKit
-/// with minimal RAM (<10MB) and zero mic stealing so HelloTalk VoIP stays stable.
-/// Multi-transport pipeline (in priority order):
-///   1. App Group binary ring buffer (`AudioRingBridge` - works natively on AltStore/SideStore/Paid Dev)
-///   2. Local Network TCP (`NWConnection` 127.0.0.1:49211)
-///   3. Localhost UDP fallback (`127.0.0.1:49210`)
+/// Captures internal iOS app audio via ReplayKit with minimal RAM (<10MB)
+/// and zero mic stealing so HelloTalk VoIP stays stable.
+/// Uses Apple AVAudioFormat + CMSampleBufferCopyPCMDataIntoAudioBufferList + AVAudioConverter
+/// to convert any iOS ReplayKit PCM format reliably to 16kHz Mono Int16 PCM.
 final class SampleHandler: RPBroadcastSampleHandler {
 
     private let udpPort: UInt16 = 49210
     private let tcpPort: UInt16 = 49211
     private var sockFd: Int32 = -1
     private var destAddr = sockaddr_in()
-    private var resamplePhase: Double = 0.0
-
-    // Reusable pre-allocated buffers to keep ReplayKit Extension RAM well below the 50MB Jetsam cap
-    private var outSamples: [Int16] = {
-        var arr: [Int16] = []
-        arr.reserveCapacity(4096)
-        return arr
-    }()
-    private let maxChannels = 8
-    private lazy var ablStorageSize = MemoryLayout<AudioBufferList>.size + max(0, maxChannels - 1) * MemoryLayout<AudioBuffer>.size
-    private lazy var ablStoragePtr = UnsafeMutableRawPointer.allocate(byteCount: ablStorageSize, alignment: MemoryLayout<AudioBufferList>.alignment)
 
     // Transports
     private var ringBridge: AudioRingBridge?
@@ -36,22 +23,41 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var isBroadcastAlive = false
     private var tcpRetryCount = 0
 
+    // Safe AVAudioConverter pipeline -> 16kHz Mono Int16 PCM
+    private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
+    private var cachedSourceFormat: AVAudioFormat?
+    private var cachedConverter: AVAudioConverter?
+    private var outSamples: [Int16] = {
+        var arr: [Int16] = []
+        arr.reserveCapacity(4096)
+        return arr
+    }()
+
     // Throttled telemetry state
+    private var broadcastStartTime: CFAbsoluteTime = 0
+    private var videoFramesSeen = 0
+    private var audioAppBuffersSeen = 0
+    private var didSignalAudioAppSeen = false
+    private var didSignalNoAudioApp = false
+    private var didSignalFormatErr = false
     private var didSignalActiveAudio = false
     private var signalledTransport: String?
     private var silentBufferStreak = 0
     private var lastEpermNotifyTime: CFAbsoluteTime = 0
     private var lastSilentNotifyTime: CFAbsoluteTime = 0
 
-    deinit {
-        ablStoragePtr.deallocate()
-    }
-
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
+        broadcastStartTime = CFAbsoluteTimeGetCurrent()
+        videoFramesSeen = 0
+        audioAppBuffersSeen = 0
+        didSignalAudioAppSeen = false
+        didSignalNoAudioApp = false
+        didSignalFormatErr = false
         didSignalActiveAudio = false
         signalledTransport = nil
         silentBufferStreak = 0
-        resamplePhase = 0.0
+        cachedSourceFormat = nil
+        cachedConverter = nil
         isBroadcastAlive = true
         tcpRetryCount = 0
 
@@ -70,6 +76,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     override func broadcastFinished() {
         isBroadcastAlive = false
+        cachedConverter = nil
+        cachedSourceFormat = nil
         postDarwinNotification("com.hellotalk.livecaption.broadcast.stopped")
         ringBridge?.close()
         ringBridge = nil
@@ -78,152 +86,150 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
-        // Ignore .video and .audioMic completely so HelloTalk keeps full VoIP mic/network control.
+        if sampleBufferType == .video {
+            videoFramesSeen += 1
+            if audioAppBuffersSeen == 0 && !didSignalNoAudioApp {
+                let elapsed = CFAbsoluteTimeGetCurrent() - broadcastStartTime
+                if elapsed >= 3.0 && videoFramesSeen >= 5 {
+                    didSignalNoAudioApp = true
+                    postDarwinNotification("com.hellotalk.livecaption.broadcast.noaudioapp")
+                }
+            }
+            return
+        }
+
+        // Ignore .audioMic completely so HelloTalk keeps full VoIP mic/network control.
         guard sampleBufferType == .audioApp else { return }
+        audioAppBuffersSeen += 1
+        if !didSignalAudioAppSeen {
+            didSignalAudioAppSeen = true
+            postDarwinNotification("com.hellotalk.livecaption.broadcast.audioapp.seen")
+        }
+
+        guard extractInt16Mono16k(from: sampleBuffer) else {
+            if !didSignalFormatErr {
+                didSignalFormatErr = true
+                postDarwinNotification("com.hellotalk.livecaption.broadcast.formaterr")
+            }
+            return
+        }
+
+        guard !outSamples.isEmpty else { return }
+
+        var peak: Int32 = 0
+        for s in outSamples {
+            let a = abs(Int32(s))
+            if a > peak { peak = a }
+        }
+        if peak > 6 {
+            silentBufferStreak = 0
+            if !didSignalActiveAudio {
+                didSignalActiveAudio = true
+                postDarwinNotification("com.hellotalk.livecaption.broadcast.audio.active")
+            }
+        } else {
+            silentBufferStreak += 1
+            let now = CFAbsoluteTimeGetCurrent()
+            if silentBufferStreak >= 120 && (now - lastSilentNotifyTime) > 6.0 {
+                lastSilentNotifyTime = now
+                postDarwinNotification("com.hellotalk.livecaption.broadcast.audio.silent")
+            }
+        }
+
+        if let ring = ringBridge {
+            let wrote = outSamples.withUnsafeBufferPointer { ptr -> Bool in
+                guard let base = ptr.baseAddress else { return false }
+                return ring.writeSamples(base, count: ptr.count)
+            }
+            if wrote {
+                signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.appgroup")
+                return
+            }
+        }
+
+        if isTcpReady, let tcp = tcpConnection {
+            let data = outSamples.withUnsafeBufferPointer { Data(buffer: $0) }
+            tcp.send(content: data, completion: .contentProcessed { [weak self] error in
+                if error != nil {
+                    self?.tcpQueue.async {
+                        self?.isTcpReady = false
+                        self?.openTcpConnection()
+                    }
+                }
+            })
+            signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.tcp")
+        } else {
+            sendUdpPcm(samples: outSamples)
+        }
+    }
+
+    private func extractInt16Mono16k(from sampleBuffer: CMSampleBuffer) -> Bool {
         guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) else { return }
+              let srcFormat = AVAudioFormat(cmAudioFormatDescription: formatDesc) else {
+            return false
+        }
+        let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
+        guard frameCount > 0,
+              let srcBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: frameCount) else {
+            return false
+        }
+        srcBuffer.frameLength = frameCount
 
-        let asbd = asbdPtr.pointee
-        let sampleRate = asbd.mSampleRate > 0 ? asbd.mSampleRate : 44100.0
-        let channels = max(1, min(maxChannels, Int(asbd.mChannelsPerFrame)))
-        let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
-        let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
-        let isBigEndian = (asbd.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0
-        let bits = Int(asbd.mBitsPerChannel)
-
-        var blockBuffer: CMBlockBuffer?
-        let listSize = MemoryLayout<AudioBufferList>.size + max(0, channels - 1) * MemoryLayout<AudioBuffer>.size
-        let ablPtr = ablStoragePtr.assumingMemoryBound(to: AudioBufferList.self)
-
-        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+        let copyStatus = CMSampleBufferCopyPCMDataIntoAudioBufferList(
             sampleBuffer,
-            bufferListSizeNeededOut: nil,
-            bufferListOut: ablPtr,
-            bufferListSize: listSize,
-            blockBufferAllocator: kCFAllocatorDefault,
-            blockBufferMemoryAllocator: kCFAllocatorDefault,
-            flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
-            blockBufferOut: &blockBuffer
+            at: 0,
+            frameCount: Int32(frameCount),
+            bufferList: srcBuffer.mutableAudioBufferList
         )
-        guard status == noErr else { return }
+        guard copyStatus == noErr else { return false }
 
-        let buffers = UnsafeMutableAudioBufferListPointer(ablPtr)
-        guard let firstBuf = buffers.first, let rawData = firstBuf.mData, firstBuf.mDataByteSize > 0 else { return }
+        if srcFormat.sampleRate == 16000,
+           srcFormat.commonFormat == .pcmFormatInt16,
+           srcFormat.channelCount == 1,
+           let ptr = srcBuffer.int16ChannelData?[0] {
+            outSamples.removeAll(keepingCapacity: true)
+            let count = Int(srcBuffer.frameLength)
+            for i in 0..<count {
+                outSamples.append(ptr[i])
+            }
+            return true
+        }
 
-        let bytesPerSample = max(1, bits / 8)
-        let frameCount: Int = isNonInterleaved
-            ? Int(firstBuf.mDataByteSize) / bytesPerSample
-            : Int(firstBuf.mDataByteSize) / (bytesPerSample * channels)
-        guard frameCount > 0 else { return }
+        if cachedSourceFormat != srcFormat || cachedConverter == nil {
+            cachedSourceFormat = srcFormat
+            cachedConverter = AVAudioConverter(from: srcFormat, to: targetFormat)
+        }
+        guard let converter = cachedConverter else { return false }
 
-        let step = sampleRate / 16000.0
+        let ratio = 16000.0 / max(8000.0, srcFormat.sampleRate)
+        let outCap = AVAudioFrameCount(Double(frameCount) * ratio + 32)
+        guard let dstBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else {
+            return false
+        }
+
+        var consumed = false
+        var convError: NSError?
+        converter.convert(to: dstBuffer, error: &convError) { _, outStatus in
+            if consumed {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            outStatus.pointee = .haveData
+            return srcBuffer
+        }
+
+        guard convError == nil, dstBuffer.frameLength > 0,
+              let int16Ptr = dstBuffer.int16ChannelData?[0] else {
+            return false
+        }
+
         outSamples.removeAll(keepingCapacity: true)
-
-        var pos = resamplePhase
-        while pos < Double(frameCount) {
-            let idx = Int(pos)
-            var monoFloat: Float = 0
-
-            if isFloat && bits == 32 {
-                if isNonInterleaved {
-                    for ch in 0..<buffers.count {
-                        if let ptr = buffers[ch].mData?.assumingMemoryBound(to: Float.self) {
-                            monoFloat += ptr[idx]
-                        }
-                    }
-                    monoFloat /= Float(max(1, buffers.count))
-                } else {
-                    let ptr = rawData.assumingMemoryBound(to: Float.self)
-                    for ch in 0..<channels {
-                        monoFloat += ptr[idx * channels + ch]
-                    }
-                    monoFloat /= Float(channels)
-                }
-                let scaled = max(-32767.0, min(32767.0, monoFloat * 32767.0))
-                outSamples.append(Int16(scaled))
-            } else if !isFloat && bits == 32 {
-                var sum: Int64 = 0
-                if isNonInterleaved {
-                    for ch in 0..<buffers.count {
-                        if let ptr = buffers[ch].mData?.assumingMemoryBound(to: Int32.self) {
-                            let s = isBigEndian ? Int32(bigEndian: ptr[idx]) : ptr[idx]
-                            sum += Int64(s >> 16)
-                        }
-                    }
-                    outSamples.append(Int16(max(-32767, min(32767, sum / Int64(max(1, buffers.count))))))
-                } else {
-                    let ptr = rawData.assumingMemoryBound(to: Int32.self)
-                    for ch in 0..<channels {
-                        let raw = ptr[idx * channels + ch]
-                        let s = isBigEndian ? Int32(bigEndian: raw) : raw
-                        sum += Int64(s >> 16)
-                    }
-                    outSamples.append(Int16(max(-32767, min(32767, sum / Int64(channels)))))
-                }
-            } else if !isFloat && bits == 16 {
-                var sum: Int32 = 0
-                if isNonInterleaved {
-                    for ch in 0..<buffers.count {
-                        if let ptr = buffers[ch].mData?.assumingMemoryBound(to: Int16.self) {
-                            let val = isBigEndian ? Int16(bigEndian: ptr[idx]) : ptr[idx]
-                            sum += Int32(val)
-                        }
-                    }
-                    outSamples.append(Int16(sum / Int32(max(1, buffers.count))))
-                } else {
-                    let ptr = rawData.assumingMemoryBound(to: Int16.self)
-                    for ch in 0..<channels {
-                        let s = ptr[idx * channels + ch]
-                        let val = isBigEndian ? Int16(bigEndian: s) : s
-                        sum += Int32(val)
-                    }
-                    outSamples.append(Int16(sum / Int32(channels)))
-                }
-            }
-            pos += step
+        let count = Int(dstBuffer.frameLength)
+        for i in 0..<count {
+            outSamples.append(int16Ptr[i])
         }
-        resamplePhase = pos - Double(frameCount)
-
-        if !outSamples.isEmpty {
-            var peak: Int32 = 0
-            for s in outSamples {
-                let a = abs(Int32(s))
-                if a > peak { peak = a }
-            }
-            if peak > 6 {
-                silentBufferStreak = 0
-                if !didSignalActiveAudio {
-                    didSignalActiveAudio = true
-                    postDarwinNotification("com.hellotalk.livecaption.broadcast.audio.active")
-                }
-            } else {
-                silentBufferStreak += 1
-                let now = CFAbsoluteTimeGetCurrent()
-                if silentBufferStreak >= 120 && (now - lastSilentNotifyTime) > 6.0 {
-                    lastSilentNotifyTime = now
-                    postDarwinNotification("com.hellotalk.livecaption.broadcast.audio.silent")
-                }
-            }
-
-            if let ring = ringBridge {
-                let wrote = outSamples.withUnsafeBufferPointer { ptr -> Bool in
-                    guard let base = ptr.baseAddress else { return false }
-                    return ring.writeSamples(base, count: ptr.count)
-                }
-                if wrote {
-                    signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.appgroup")
-                    return
-                }
-            }
-
-            if isTcpReady, let tcp = tcpConnection {
-                let data = outSamples.withUnsafeBufferPointer { Data(buffer: $0) }
-                tcp.send(content: data, completion: .contentProcessed { _ in })
-                signalTransportOnce("com.hellotalk.livecaption.broadcast.ipc.tcp")
-            } else {
-                sendUdpPcm(samples: outSamples)
-            }
-        }
+        return true
     }
 
     private func openTcpConnection() {
