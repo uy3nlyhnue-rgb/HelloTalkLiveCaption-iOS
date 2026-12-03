@@ -5,7 +5,7 @@ final class TranslationManager {
     static let shared = TranslationManager()
 
     private let cache = NSCache<NSString, NSString>()
-    private var debounceTimer: Timer?
+    private var debounceWorkItem: DispatchWorkItem?
     private let session: URLSession
     private(set) var sourceLanguage: SourceLanguage = .english
 
@@ -65,10 +65,12 @@ final class TranslationManager {
         }
 
         DispatchQueue.main.async { [weak self] in
-            self?.debounceTimer?.invalidate()
-            self?.debounceTimer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: false) { _ in
+            self?.debounceWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
                 self?.queryGoogleNMT(text: clean, from: sl, to: "vi", cacheKey: cacheKey, completion: completion)
             }
+            self?.debounceWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: item)
         }
     }
 
@@ -77,8 +79,8 @@ final class TranslationManager {
         guard !clean.isEmpty else { return }
 
         DispatchQueue.main.async { [weak self] in
-            self?.debounceTimer?.invalidate()
-            self?.debounceTimer = nil
+            self?.debounceWorkItem?.cancel()
+            self?.debounceWorkItem = nil
         }
 
         let sl = sourceLanguage.translateCode

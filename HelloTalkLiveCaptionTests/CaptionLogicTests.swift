@@ -208,7 +208,8 @@ final class CaptionLogicTests: XCTestCase {
         }
         XCTAssertNotNil(vc.renderPixelBuffer())
         XCTAssertNotNil(vc.renderPreviewImage())
-        XCTAssertTrue(PiPManager.shared.callVC is AVPictureInPictureVideoCallViewController)
+        XCTAssertEqual(PiPManager.shared.sampleView.displayLayer.videoGravity, .resizeAspect)
+        TranslationManager.shared.translatePartialDebounced(text: "Where do you live") { _ in }
     }
 
     func testSourceLanguagesAndCjkFormatting() {

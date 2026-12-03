@@ -705,11 +705,11 @@ final class MainViewController: UIViewController {
             PiPManager.shared.setPlayingState(playing)
             self.refreshControlStripUI()
         }
-        PiPManager.shared.onPiPSkipBackward = { [weak self] in
-            self?.onRefreshMicTapped()
-        }
-        PiPManager.shared.onPiPSkipForward = { [weak self] in
-            self?.togglePiPVietnamesePtt()
+        PiPManager.shared.onPiPError = { [weak self] err in
+            DispatchQueue.main.async {
+                self?.pttBannerLabel.isHidden = false
+                self?.pttBannerLabel.text = "⚠️ Lỗi PiP: \(err)"
+            }
         }
 
         langButton.addTarget(self, action: #selector(onLangTapped), for: .touchUpInside)
@@ -951,7 +951,7 @@ final class MainViewController: UIViewController {
         Cho iPhone 14 Plus + Soundcore R50i NC khi mở HelloTalk:
 
         1️⃣ Kết nối Soundcore R50i NC → chọn 'Nội Bộ Bluetooth' → bấm 'CC Bật Live (PiP)' → '📡 Bật Truyền Phát'.
-        2️⃣ Khung PiP kiểu Call sạch gọn (bỏ sạch thanh tua YouTube). Để nói Việt→Anh ngay khi đang ở màn hình HelloTalk:
+        2️⃣ Khung PiP gọn sạch (ẩn nút tua ↺15/↻15, chỉ giữ ▶/⏸). Để nói Việt→Anh ngay khi đang ở màn hình HelloTalk:
            • Cách 1 (1 chạm nổi trên màn hình): Bật 'AssistiveTouch' (Nút Home ảo) trong Cài đặt Trợ năng → gán 1 chạm = Phím tắt 'Nói Việt Live'!
            • Cách 2 (Không cần nút): Cài 'Chạm mặt sau 2 lần (Back Tap)' = 'Nói Việt Live'.
            • Cách 3: Chạm biểu tượng ⤢ ở góc trên PiP để bật app 1 giây và giữ nút '🎙 Việt→Anh'.
