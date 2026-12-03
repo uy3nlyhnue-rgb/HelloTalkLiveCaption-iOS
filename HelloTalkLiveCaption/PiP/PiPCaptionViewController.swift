@@ -105,6 +105,65 @@ final class PiPCaptionContentViewController: UIViewController {
         min(max(opacity, 0.0), 1.0)
     }
 
+    static func contentInsets(for logicalSize: CGSize) -> UIEdgeInsets {
+        let padX: CGFloat = logicalSize.width >= 360 ? 18 : 14
+        let padY: CGFloat = logicalSize.height <= 125 ? 10 : 14
+        return UIEdgeInsets(top: padY, left: padX, bottom: padY, right: padX)
+    }
+
+    static func normalizeWrappableText(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+            .replacingOccurrences(of: "\u{202F}", with: " ")
+            .replacingOccurrences(of: "\u{2007}", with: " ")
+    }
+
+    /// Mirrors CSS `word-break: normal; overflow-wrap: break-word;` on iOS:
+    /// wraps naturally at word boundaries for EN/VI and breaks mid-token only for unbroken URLs/strings.
+    static func makeCaptionParagraphStyle(lineSpacing: CGFloat = 2.5, alignment: NSTextAlignment = .left) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.lineBreakMode = .byWordWrapping
+        style.lineSpacing = lineSpacing
+        if #available(iOS 14.0, *) {
+            style.lineBreakStrategy = []
+        }
+        return style
+    }
+
+    static func wrappedLines(for text: String, font: UIFont, maxWidth: CGFloat) -> [String] {
+        let normalized = normalizeWrappableText(text)
+        guard !normalized.isEmpty, maxWidth > 0 else { return [] }
+        let storage = NSTextStorage(
+            string: normalized,
+            attributes: [
+                .font: font,
+                .paragraphStyle: makeCaptionParagraphStyle()
+            ]
+        )
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+
+        var lines: [String] = []
+        let nsText = normalized as NSString
+        var glyphIndex = 0
+        while glyphIndex < manager.numberOfGlyphs {
+            var lineRange = NSRange()
+            manager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: &lineRange)
+            let charRange = manager.characterRange(forGlyphRange: lineRange, actualGlyphRange: nil)
+            let line = nsText.substring(with: charRange).trimmingCharacters(in: .newlines)
+            if !line.isEmpty {
+                lines.append(line)
+            }
+            glyphIndex = NSMaxRange(lineRange)
+        }
+        return lines
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         preferredContentSize = activeLogicalSize
@@ -196,6 +255,20 @@ final class PiPCaptionContentViewController: UIViewController {
                let idx = self.committedHistory.lastIndex(where: { $0.orig == english }),
                !vietnamese.isEmpty {
                 self.committedHistory[idx].vi = vietnamese
+            }
+            self.onStateUpdated?()
+        }
+    }
+
+    func updateCommittedTranslation(english: String, vietnamese: String) {
+        guard !english.isEmpty, !vietnamese.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if let idx = self.committedHistory.lastIndex(where: { $0.orig == english }) {
+                self.committedHistory[idx].vi = vietnamese
+            }
+            if self.activeEnText == english {
+                self.activeViText = vietnamese
             }
             self.onStateUpdated?()
         }
@@ -377,11 +450,17 @@ final class PiPCaptionContentViewController: UIViewController {
         ctx.fill(CGRect(x: 0, y: 0, width: logical.width, height: 2.5))
 
         let shadow = captionTextShadow()
-        let padX: CGFloat = 12
-        let contentW = logical.width - padX * 2
-        var curY: CGFloat = 7
+        let insets = Self.contentInsets(for: logical)
+        let padX = insets.left
+        let contentW = max(120, logical.width - insets.left - insets.right)
+        var curY = insets.top
+        let bodyParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 2.5)
+        let bannerParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
+        let headerStyle = NSMutableParagraphStyle()
+        headerStyle.alignment = .left
+        headerStyle.lineBreakMode = .byTruncatingTail
 
-        // 1. Clean HelloTalk Header (leaves space at corners if Apple HUD appears)
+        // 1. Clean HelloTalk Header (leaves space at corners for rounded PiP bezel & Apple HUD)
         let ccRect = CGRect(x: padX, y: curY, width: 22, height: 15)
         (isPausedState ? UIColor(red: 239/255, green: 68/255, blue: 68/255, alpha: 0.95) : UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: 0.95)).setFill()
         UIBezierPath(roundedRect: ccRect, cornerRadius: 4).fill()
@@ -397,7 +476,7 @@ final class PiPCaptionContentViewController: UIViewController {
             ]
         ).draw(in: CGRect(x: ccRect.minX, y: ccRect.minY + 1.5, width: ccRect.width, height: 13))
 
-        let statusText = "\(sourceBadgeText)⇄🇻🇳 • \(displayMode.title) • \(routeBadgeText)"
+        let statusText = Self.normalizeWrappableText("\(sourceBadgeText)⇄🇻🇳 • \(displayMode.title) • \(routeBadgeText)")
         NSAttributedString(
             string: statusText,
             attributes: [
@@ -405,42 +484,51 @@ final class PiPCaptionContentViewController: UIViewController {
                 .foregroundColor: isPausedState
                     ? UIColor(red: 248/255, green: 113/255, blue: 113/255, alpha: 1.0)
                     : UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1.0),
-                .shadow: shadow
+                .shadow: shadow,
+                .paragraphStyle: headerStyle
             ]
-        ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: contentW - 28, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: max(60, contentW - 28), height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         curY += 20
 
-        // 2. Active Vietnamese PTT Banner (multi-line ĐỌC + Phiên âm tiếng Việt, không bị cắt chữ)
+        // 2. Active Vietnamese PTT Banner (multi-line ĐỌC + Phiên âm tiếng Việt, chuẩn ngắt từ)
         if !pttStatusText.isEmpty {
-            let innerW = max(120, contentW - 16)
+            let bannerPadX: CGFloat = 10
+            let bannerPadY: CGFloat = 5
+            let innerW = max(100, contentW - bannerPadX * 2)
             let targetAttr = NSAttributedString(
-                string: pttStatusText,
+                string: Self.normalizeWrappableText(pttStatusText),
                 attributes: [
                     .font: UIFont.systemFont(ofSize: 12, weight: .bold),
-                    .foregroundColor: UIColor.white
+                    .foregroundColor: UIColor.white,
+                    .paragraphStyle: bannerParagraphStyle
                 ]
             )
-            let maxTargetH: CGFloat = logical.height <= 130 ? 28 : 44
-            let targetH = min(maxTargetH, ceil(targetAttr.boundingRect(with: CGSize(width: innerW, height: maxTargetH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height) + 1)
+            let maxTargetH: CGFloat = logical.height <= 130 ? 30 : 48
+            let natTargetH = ceil(targetAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+            let targetH = min(maxTargetH, natTargetH)
+            let targetTruncated = natTargetH > maxTargetH
 
             var phoneticAttr: NSAttributedString?
             var phoneticH: CGFloat = 0
+            var phoneticTruncated = false
             let hasPhonetic = !pttPhoneticText.isEmpty && !isPttActiveBanner
             if hasPhonetic {
                 let pAttr = NSAttributedString(
-                    string: "🗣 Đọc: \(pttPhoneticText)",
+                    string: Self.normalizeWrappableText("🗣 Đọc: \(pttPhoneticText)"),
                     attributes: [
                         .font: UIFont.systemFont(ofSize: 11, weight: .semibold),
-                        .foregroundColor: UIColor(red: 254/255, green: 240/255, blue: 138/255, alpha: 1.0)
+                        .foregroundColor: UIColor(red: 254/255, green: 240/255, blue: 138/255, alpha: 1.0),
+                        .paragraphStyle: bannerParagraphStyle
                     ]
                 )
-                let maxPhonH: CGFloat = logical.height <= 130 ? 22 : 36
-                phoneticH = min(maxPhonH, ceil(pAttr.boundingRect(with: CGSize(width: innerW, height: maxPhonH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height) + 1)
+                let maxPhonH: CGFloat = logical.height <= 130 ? 24 : 40
+                let natPhonH = ceil(pAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+                phoneticH = min(maxPhonH, natPhonH)
+                phoneticTruncated = natPhonH > maxPhonH
                 phoneticAttr = pAttr
             }
 
-            let bannerPadY: CGFloat = 4
-            let interGap: CGFloat = phoneticH > 0 ? 2 : 0
+            let interGap: CGFloat = phoneticH > 0 ? 3 : 0
             let bannerH = bannerPadY + targetH + interGap + phoneticH + bannerPadY
             let isErr = pttStatusText.hasPrefix("⚠")
             let bannerBg = (isPttActiveBanner || isErr)
@@ -448,76 +536,105 @@ final class PiPCaptionContentViewController: UIViewController {
                 : UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.94)
             let bannerRect = CGRect(x: padX, y: curY, width: contentW, height: bannerH)
             bannerBg.setFill()
-            UIBezierPath(roundedRect: bannerRect, cornerRadius: 6).fill()
+            UIBezierPath(roundedRect: bannerRect, cornerRadius: 7).fill()
 
-            targetAttr.draw(with: CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + bannerPadY, width: innerW, height: targetH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            let targetOpts: NSStringDrawingOptions = targetTruncated ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+            targetAttr.draw(with: CGRect(x: bannerRect.minX + bannerPadX, y: bannerRect.minY + bannerPadY, width: innerW, height: targetH), options: targetOpts, context: nil)
 
             if let pAttr = phoneticAttr, phoneticH > 0 {
-                pAttr.draw(with: CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + bannerPadY + targetH + interGap, width: innerW, height: phoneticH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                let phonOpts: NSStringDrawingOptions = phoneticTruncated ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+                pAttr.draw(with: CGRect(x: bannerRect.minX + bannerPadX, y: bannerRect.minY + bannerPadY + targetH + interGap, width: innerW, height: phoneticH), options: phonOpts, context: nil)
             }
-            curY += bannerH + 4
+            curY += bannerH + 6
         }
 
-        // Full remaining bottom area (NO YouTube legend bar at bottom!)
+        // Full remaining area inside generous bottom inset (NO YouTube legend bar)
         let bodyTop = curY
-        let bodyBottom = logical.height - 6
-        let totalAvailH = max(40, bodyBottom - bodyTop)
-
-        let maxActiveOrigH = (displayMode == .bilingual) ? (totalAvailH * 0.40) : (totalAvailH * 0.68)
-        let maxActiveViH = (displayMode == .vietnameseOnly) ? (totalAvailH * 0.68) : (totalAvailH * 0.38)
+        let bodyBottom = max(bodyTop + 28, logical.height - insets.bottom)
+        let totalAvailH = bodyBottom - bodyTop
 
         var enAttr: NSAttributedString?
-        var enDrawH: CGFloat = 0
+        var enNatH: CGFloat = 0
         if displayMode != .vietnameseOnly {
             let attr = NSAttributedString(
-                string: activeEnText,
+                string: Self.normalizeWrappableText(activeEnText),
                 attributes: [
                     .font: UIFont.systemFont(ofSize: currentFontSizePt, weight: .bold),
                     .foregroundColor: origColor,
-                    .shadow: shadow
+                    .shadow: shadow,
+                    .paragraphStyle: bodyParagraphStyle
                 ]
             )
-            let b = attr.boundingRect(with: CGSize(width: contentW, height: maxActiveOrigH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            enDrawH = ceil(b.height) + 2
+            let b = attr.boundingRect(with: CGSize(width: contentW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
+            enNatH = ceil(b.height) + 2
             enAttr = attr
         }
 
         var viAttr: NSAttributedString?
-        var viDrawH: CGFloat = 0
+        var viNatH: CGFloat = 0
         if displayMode != .originalOnly && !activeViText.isEmpty {
             let viSize = (displayMode == .vietnameseOnly) ? currentFontSizePt : max(currentFontSizePt - 2.0, 12)
             let attr = NSAttributedString(
-                string: "🇻🇳 \(activeViText)",
+                string: Self.normalizeWrappableText("🇻🇳 \(activeViText)"),
                 attributes: [
                     .font: UIFont.systemFont(ofSize: viSize, weight: .semibold),
                     .foregroundColor: viColor,
-                    .shadow: shadow
+                    .shadow: shadow,
+                    .paragraphStyle: bodyParagraphStyle
                 ]
             )
-            let b = attr.boundingRect(with: CGSize(width: contentW, height: maxActiveViH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            viDrawH = ceil(b.height) + 2
+            let b = attr.boundingRect(with: CGSize(width: contentW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
+            viNatH = ceil(b.height) + 2
             viAttr = attr
         }
 
-        let activeGap: CGFloat = (enDrawH > 0 && viDrawH > 0) ? 2 : 0
-        let activeTotalH = enDrawH + activeGap + viDrawH
-        let activeTop = bodyTop
+        let activeGap: CGFloat = (enNatH > 0 && viNatH > 0) ? 3 : 0
+        let maxActiveOrigH: CGFloat
+        let maxActiveViH: CGFloat
+        if enNatH > 0 && viNatH > 0 {
+            if enNatH + activeGap + viNatH <= totalAvailH {
+                maxActiveOrigH = enNatH
+                maxActiveViH = viNatH
+            } else {
+                let halfBudget = max(24, (totalAvailH - activeGap) * 0.50)
+                if enNatH <= halfBudget {
+                    maxActiveOrigH = enNatH
+                    maxActiveViH = max(24, totalAvailH - activeGap - enNatH)
+                } else if viNatH <= halfBudget {
+                    maxActiveViH = viNatH
+                    maxActiveOrigH = max(24, totalAvailH - activeGap - viNatH)
+                } else {
+                    maxActiveOrigH = halfBudget
+                    maxActiveViH = totalAvailH - activeGap - halfBudget
+                }
+            }
+        } else {
+            maxActiveOrigH = totalAvailH
+            maxActiveViH = totalAvailH
+        }
 
-        var actY = activeTop
-        if let ea = enAttr {
-            ea.draw(with: CGRect(x: padX, y: actY, width: contentW, height: enDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        let enDrawH = min(enNatH, maxActiveOrigH)
+        let viDrawH = min(viNatH, maxActiveViH)
+        let activeTotalH = enDrawH + ((enDrawH > 0 && viDrawH > 0) ? activeGap : 0) + viDrawH
+
+        var actY = bodyTop
+        if let ea = enAttr, enDrawH > 0 {
+            let opts: NSStringDrawingOptions = (enNatH > enDrawH) ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+            ea.draw(with: CGRect(x: padX, y: actY, width: contentW, height: enDrawH), options: opts, context: nil)
             actY += enDrawH + activeGap
         }
-        if let va = viAttr {
-            va.draw(with: CGRect(x: padX, y: actY, width: contentW, height: viDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        if let va = viAttr, viDrawH > 0 {
+            let opts: NSStringDrawingOptions = (viNatH > viDrawH) ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+            va.draw(with: CGRect(x: padX, y: actY, width: contentW, height: viDrawH), options: opts, context: nil)
         }
 
-        // Pack previous turns top-down cleanly inside [bodyTop + activeTotalH + 5, bodyBottom]
-        let priorStartY = bodyTop + activeTotalH + 5
+        // Pack previous turns top-down cleanly inside [bodyTop + activeTotalH + 6, bodyBottom]
+        let priorStartY = bodyTop + activeTotalH + 6
         let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
         let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
         let smallOrigFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.0, 11), 15), weight: .medium)
         let smallViFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.5, 10.5), 14.5), weight: .regular)
+        let priorParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 2.0)
 
         struct PreparedBlock {
             let orig: NSAttributedString?
@@ -536,31 +653,33 @@ final class PiPCaptionContentViewController: UIViewController {
             var oH: CGFloat = 0
             if displayMode != .vietnameseOnly {
                 let a = NSAttributedString(
-                    string: entry.orig,
+                    string: Self.normalizeWrappableText(entry.orig),
                     attributes: [
                         .font: smallOrigFont,
                         .foregroundColor: UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 0.90),
-                        .shadow: shadow
+                        .shadow: shadow,
+                        .paragraphStyle: priorParagraphStyle
                     ]
                 )
-                oH = ceil(a.boundingRect(with: CGSize(width: contentW, height: 42), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height) + 1
+                oH = ceil(a.boundingRect(with: CGSize(width: contentW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
                 oAttr = a
             }
             var vAttr: NSAttributedString?
             var vH: CGFloat = 0
             if displayMode != .originalOnly && !entry.vi.isEmpty {
                 let a = NSAttributedString(
-                    string: "🇻🇳 \(entry.vi)",
+                    string: Self.normalizeWrappableText("🇻🇳 \(entry.vi)"),
                     attributes: [
                         .font: smallViFont,
                         .foregroundColor: viColor.withAlphaComponent(0.86),
-                        .shadow: shadow
+                        .shadow: shadow,
+                        .paragraphStyle: priorParagraphStyle
                     ]
                 )
-                vH = ceil(a.boundingRect(with: CGSize(width: contentW, height: 40), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height) + 1
+                vH = ceil(a.boundingRect(with: CGSize(width: contentW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
                 vAttr = a
             }
-            let blockH = oH + vH + 3
+            let blockH = oH + vH + 4
             guard usedPriorH + blockH <= availPriorH else { break }
             prepared.append(PreparedBlock(orig: oAttr, origH: oH, vi: vAttr, viH: vH, totalH: blockH))
             usedPriorH += blockH
@@ -570,14 +689,14 @@ final class PiPCaptionContentViewController: UIViewController {
         var drawY = priorStartY
         for block in prepared {
             if let oa = block.orig {
-                oa.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.origH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                oa.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.origH), options: [.usesLineFragmentOrigin], context: nil)
                 drawY += block.origH
             }
             if let va = block.vi {
-                va.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.viH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+                va.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.viH), options: [.usesLineFragmentOrigin], context: nil)
                 drawY += block.viH
             }
-            drawY += 3
+            drawY += 4
         }
     }
 }

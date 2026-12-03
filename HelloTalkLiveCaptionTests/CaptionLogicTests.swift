@@ -248,4 +248,80 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertEqual(TranslationManager.shared.normalizeSpokenSource("I'm gonna go soon"), "I'm going to go soon")
         XCTAssertEqual(TranslationManager.shared.polishNaturalVietnamese("Tôi rất vui được gặp bạn"), "Mình rất vui được gặp bạn")
     }
+
+    func testPiPPaddingAndWordWrappingNaturalBreaks() {
+        let stdInsets = PiPCaptionContentViewController.contentInsets(for: CGSize(width: 440, height: 192))
+        XCTAssertGreaterThanOrEqual(stdInsets.top, 14)
+        XCTAssertGreaterThanOrEqual(stdInsets.bottom, 14)
+        XCTAssertGreaterThanOrEqual(stdInsets.left, 18)
+        XCTAssertGreaterThanOrEqual(stdInsets.right, 18)
+
+        let compactInsets = PiPCaptionContentViewController.contentInsets(for: CGSize(width: 300, height: 110))
+        XCTAssertGreaterThanOrEqual(compactInsets.top, 10)
+        XCTAssertGreaterThanOrEqual(compactInsets.bottom, 10)
+        XCTAssertGreaterThanOrEqual(compactInsets.left, 14)
+        XCTAssertGreaterThanOrEqual(compactInsets.right, 14)
+
+        let font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+        let mixedSentence = "Practice English pronunciation and luyện nói tiếng Việt tự nhiên mỗi ngày"
+        let lines = PiPCaptionContentViewController.wrappedLines(for: mixedSentence, font: font, maxWidth: 210)
+        XCTAssertGreaterThan(lines.count, 1)
+        // Rejoining wrapped lines with space must reconstruct the exact word sequence (never split inside a word)
+        let rejoined = lines.joined(separator: " ").replacingOccurrences(of: "  ", with: " ")
+        XCTAssertEqual(rejoined, mixedSentence)
+
+        // An unbroken URL longer than maxWidth must wrap safely across multiple lines (overflow-wrap: break-word)
+        let longUrl = "https://hellotalk.com/voiceroom/superlongunbrokenidentifier0123456789abcdef"
+        let urlLines = PiPCaptionContentViewController.wrappedLines(for: longUrl, font: font, maxWidth: 210)
+        XCTAssertGreaterThan(urlLines.count, 1)
+    }
+
+    @MainActor
+    func testTranscriptScrollAnchorPreservesReadingPositionWhenScrolledUp() {
+        let vc = MainViewController()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 428, height: 926)
+        vc.loadViewIfNeeded()
+        vc.view.layoutIfNeeded()
+
+        var turnIds: [UUID] = []
+        for i in 1...12 {
+            let id = vc.appendTranscriptTurn(
+                english: "Turn \(i): Can we practice speaking naturally in this room today?",
+                vietnamese: "Lượt \(i): Hôm nay chúng ta luyện nói tự nhiên nhé?",
+                animatedScroll: false
+            )
+            turnIds.append(id)
+        }
+        XCTAssertFalse(vc.isTranscriptAutoScrollPaused)
+        XCTAssertFalse(vc.isScrollToLatestVisible)
+        XCTAssertGreaterThan(vc.transcriptMaxOffsetY, 80)
+
+        // Simulate user scrolling up to read an earlier line
+        let savedOffsetY: CGFloat = 45
+        vc.simulateUserScrollTranscript(toOffsetY: savedOffsetY)
+        XCTAssertTrue(vc.isTranscriptAutoScrollPaused)
+        XCTAssertTrue(vc.isScrollToLatestVisible)
+        XCTAssertEqual(vc.transcriptContentOffsetY, savedOffsetY, accuracy: 1.0)
+
+        // Updating an older card ABOVE the viewport must shift contentOffset by its height delta so visible text stays anchored,
+        // and updating a card BELOW the viewport must leave contentOffset unchanged!
+        let preBelowOffset = vc.transcriptContentOffsetY
+        vc.updateTranscriptTurnTranslation(turnId: turnIds.last!, vietnamese: "Bản dịch mới dài hơn cho lượt cuối cùng ở dưới cùng vùng hiển thị để kiểm tra không nhảy dòng đang đọc.")
+        XCTAssertEqual(vc.transcriptContentOffsetY, preBelowOffset, accuracy: 1.5)
+        XCTAssertTrue(vc.isTranscriptAutoScrollPaused)
+
+        // Adding a new turn at bottom while scrolled up must NOT jump to bottom
+        let _ = vc.appendTranscriptTurn(
+            english: "Turn 13: New incoming sentence while reading old lines.",
+            vietnamese: "...",
+            animatedScroll: false
+        )
+        XCTAssertEqual(vc.transcriptContentOffsetY, preBelowOffset, accuracy: 1.5)
+        XCTAssertTrue(vc.isScrollToLatestVisible)
+
+        // Tapping "Về dòng mới nhất" re-pins to bottom and hides the button
+        vc.onScrollToLatestTapped()
+        XCTAssertFalse(vc.isTranscriptAutoScrollPaused)
+        XCTAssertFalse(vc.isScrollToLatestVisible)
+    }
 }

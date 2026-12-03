@@ -18,10 +18,123 @@ final class MainViewController: UIViewController {
     }
 
     private struct TranscriptTurn {
+        let id = UUID()
         let english: String
         var vietnamese: String
         let accentColor: UIColor
         let speakerTag: String
+    }
+
+    private final class TranscriptCardView: UIView {
+        let turnId: UUID
+        private let viLabel: UILabel?
+        private let viFont: UIFont
+        private let viColor: UIColor
+
+        init(turn: TranscriptTurn, displayMode: CaptionDisplayMode, sourceBadge: String, onWordTapTarget: Any?, onWordTapAction: Selector) {
+            self.turnId = turn.id
+            self.viFont = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 15.5 : 14, weight: .medium)
+            self.viColor = HTTheme.skyCyan
+
+            var createdViLabel: UILabel?
+            let col = UIStackView()
+            col.axis = .vertical
+            col.spacing = 4
+            col.translatesAutoresizingMaskIntoConstraints = false
+
+            let topMeta = UIStackView()
+            topMeta.axis = .horizontal
+            topMeta.alignment = .center
+            topMeta.spacing = 6
+
+            let dot = UIView()
+            dot.backgroundColor = turn.accentColor
+            dot.layer.cornerRadius = 4
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            dot.widthAnchor.constraint(equalToConstant: 8).isActive = true
+            dot.heightAnchor.constraint(equalToConstant: 8).isActive = true
+
+            let speakerLbl = UILabel()
+            speakerLbl.text = "\(turn.speakerTag) • \(sourceBadge)"
+            speakerLbl.textColor = HTTheme.textMuted
+            speakerLbl.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
+
+            topMeta.addArrangedSubview(dot)
+            topMeta.addArrangedSubview(speakerLbl)
+            col.addArrangedSubview(topMeta)
+
+            let cardParagraph = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
+
+            if displayMode != .vietnameseOnly {
+                let enTv = UITextView()
+                enTv.backgroundColor = .clear
+                enTv.isEditable = false
+                enTv.isScrollEnabled = false
+                enTv.textContainerInset = .zero
+                enTv.textContainer.lineFragmentPadding = 0
+                enTv.textContainer.lineBreakMode = .byWordWrapping
+                enTv.attributedText = NSAttributedString(
+                    string: PiPCaptionContentViewController.normalizeWrappableText(turn.english),
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
+                        .foregroundColor: UIColor.white,
+                        .paragraphStyle: cardParagraph
+                    ]
+                )
+                enTv.addGestureRecognizer(UITapGestureRecognizer(target: onWordTapTarget, action: onWordTapAction))
+                col.addArrangedSubview(enTv)
+            }
+
+            if displayMode != .originalOnly {
+                let viLbl = UILabel()
+                viLbl.numberOfLines = 0
+                viLbl.lineBreakMode = .byWordWrapping
+                if #available(iOS 14.0, *) {
+                    viLbl.lineBreakStrategy = []
+                }
+                viLbl.heightAnchor.constraint(greaterThanOrEqualToConstant: 20).isActive = true
+                createdViLabel = viLbl
+                col.addArrangedSubview(viLbl)
+            }
+
+            self.viLabel = createdViLabel
+            super.init(frame: .zero)
+
+            backgroundColor = HTTheme.surface
+            layer.cornerRadius = 12
+            layer.borderWidth = 1
+            layer.borderColor = HTTheme.border.cgColor
+
+            addSubview(col)
+            NSLayoutConstraint.activate([
+                col.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+                col.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
+                col.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                col.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
+            ])
+            updateVietnamese(turn.vietnamese)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        func updateVietnamese(_ text: String) {
+            guard let viLbl = viLabel else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isPending = trimmed.isEmpty || trimmed == "..."
+            let display = isPending ? "🇻🇳 Đang dịch..." : "🇻🇳 \(PiPCaptionContentViewController.normalizeWrappableText(trimmed))"
+            let color = isPending ? HTTheme.textMuted : viColor
+            let style = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
+            viLbl.attributedText = NSAttributedString(
+                string: display,
+                attributes: [
+                    .font: viFont,
+                    .foregroundColor: color,
+                    .paragraphStyle: style
+                ]
+            )
+        }
     }
 
     private let ttsSynth = AVSpeechSynthesizer()
@@ -48,7 +161,18 @@ final class MainViewController: UIViewController {
     private var lastCommittedEn: String?
     private var lastCommittedVi: String?
     private var historyTurns: [TranscriptTurn] = []
+    private var cardViewsByTurnId: [UUID: TranscriptCardView] = [:]
     private var isTranscriptPinnedToBottom = true
+    private var isProgrammaticTranscriptScroll = false
+    private let bottomSnapThreshold: CGFloat = 28
+    private var lastTranscriptScrollBoundsSize: CGSize = .zero
+
+    var isTranscriptAutoScrollPaused: Bool { !isTranscriptPinnedToBottom }
+    var isScrollToLatestVisible: Bool { !scrollToLatestButton.isHidden }
+    var transcriptContentOffsetY: CGFloat { transcriptScroll.contentOffset.y }
+    var transcriptMaxOffsetY: CGFloat {
+        max(0, transcriptScroll.contentSize.height - transcriptScroll.bounds.height + transcriptScroll.adjustedContentInset.bottom)
+    }
 
     private var selectedWord = ""
     private var selectedWordVi = ""
@@ -394,12 +518,16 @@ final class MainViewController: UIViewController {
 
     private let scrollToLatestButton: UIButton = {
         let b = UIButton(type: .system)
-        b.setTitle("↓ Mới nhất", for: .normal)
+        b.setTitle("↓ Về dòng mới nhất", for: .normal)
         b.setTitleColor(.white, for: .normal)
-        b.backgroundColor = HTTheme.htBlue.withAlphaComponent(0.95)
-        b.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .bold)
-        b.layer.cornerRadius = 13
-        b.contentEdgeInsets = UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
+        b.backgroundColor = HTTheme.htBlue.withAlphaComponent(0.96)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
+        b.layer.cornerRadius = 14
+        b.layer.shadowColor = UIColor.black.cgColor
+        b.layer.shadowOpacity = 0.35
+        b.layer.shadowRadius = 6
+        b.layer.shadowOffset = CGSize(width: 0, height: 2)
+        b.contentEdgeInsets = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
         b.isHidden = true
         b.translatesAutoresizingMaskIntoConstraints = false
         return b
@@ -538,6 +666,23 @@ final class MainViewController: UIViewController {
         setupLayout()
         wireLogic()
         updateRouteIndicator()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let currentSize = transcriptScroll.bounds.size
+        guard currentSize.width > 0 && currentSize.height > 0 else { return }
+        if lastTranscriptScrollBoundsSize != .zero && currentSize != lastTranscriptScrollBoundsSize {
+            if isTranscriptPinnedToBottom {
+                scrollTranscriptToBottom(animated: false)
+            } else {
+                let maxY = transcriptMaxOffsetY
+                if transcriptScroll.contentOffset.y > maxY {
+                    applyTranscriptContentOffset(CGPoint(x: 0, y: maxY), animated: false)
+                }
+            }
+        }
+        lastTranscriptScrollBoundsSize = currentSize
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
@@ -969,7 +1114,7 @@ final class MainViewController: UIViewController {
         displayMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: "caption_display_mode")
         PiPManager.shared.contentVC.setDisplayMode(mode)
-        renderTranscriptHistory()
+        rebuildTranscriptCards()
     }
 
     @objc private func onLangTapped() {
@@ -1116,7 +1261,9 @@ final class MainViewController: UIViewController {
         lastCommittedVi = nil
         currentActiveEn = ""
         currentActiveVi = ""
-        renderTranscriptHistory()
+        isTranscriptPinnedToBottom = true
+        scrollToLatestButton.isHidden = true
+        rebuildTranscriptCards()
         PiPManager.shared.contentVC.resetDisplay()
         wordTooltipBar.isHidden = true
     }
@@ -1172,6 +1319,11 @@ final class MainViewController: UIViewController {
 
     // MARK: - HelloTalk Voice Room Transcript Cards
 
+    private struct TranscriptAnchor {
+        let card: TranscriptCardView
+        let offsetFromViewportTop: CGFloat
+    }
+
     private func commitFinalSentence(_ finalEn: String) {
         if pendingTurnBreak && !historyTurns.isEmpty { speakerParity.toggle() }
         pendingTurnBreak = false
@@ -1180,8 +1332,7 @@ final class MainViewController: UIViewController {
         let speaker = speakerParity ? "Người nói B" : "Người nói A"
 
         let previewVi = (displayMode != .originalOnly) ? (currentActiveVi.isEmpty ? "..." : currentActiveVi) : ""
-        historyTurns.append(TranscriptTurn(english: finalEn, vietnamese: previewVi, accentColor: accent, speakerTag: speaker))
-        if historyTurns.count > 60 { historyTurns.removeFirst() }
+        let turnId = appendTranscriptTurn(english: finalEn, vietnamese: previewVi, accentColor: accent, speakerTag: speaker)
 
         PiPManager.shared.contentVC.pushCommittedSentence(
             english: finalEn,
@@ -1192,8 +1343,6 @@ final class MainViewController: UIViewController {
         lastCommittedEn = finalEn
         currentActiveEn = ""
         currentActiveVi = ""
-
-        renderTranscriptHistory()
 
         let geminiKey = UserDefaults.standard.string(forKey: "gemini_api_key")
         QuickReplyGenerator.shared.generateReplies(
@@ -1219,118 +1368,185 @@ final class MainViewController: UIViewController {
                 onPolish: { [weak self] polishedVi in
                     guard let self = self else { return }
                     if self.lastCommittedEn == finalEn { self.lastCommittedVi = polishedVi }
-                    if let matchIdx = self.historyTurns.lastIndex(where: { $0.english == finalEn }) {
-                        self.historyTurns[matchIdx].vietnamese = polishedVi
-                        self.renderTranscriptHistory()
-                    }
-                    PiPManager.shared.contentVC.updateActiveCaption(english: finalEn, vietnamese: polishedVi)
+                    self.updateTranscriptTurnTranslation(turnId: turnId, vietnamese: polishedVi)
+                    PiPManager.shared.contentVC.updateCommittedTranslation(english: finalEn, vietnamese: polishedVi)
                 },
                 completion: { [weak self] vi in
                     guard let self = self else { return }
-                    self.lastCommittedVi = vi
-                    if let matchIdx = self.historyTurns.lastIndex(where: { $0.english == finalEn }) {
-                        self.historyTurns[matchIdx].vietnamese = vi
-                        self.renderTranscriptHistory()
-                    }
-                    PiPManager.shared.contentVC.updateActiveCaption(english: finalEn, vietnamese: vi)
+                    if self.lastCommittedEn == finalEn { self.lastCommittedVi = vi }
+                    self.updateTranscriptTurnTranslation(turnId: turnId, vietnamese: vi)
+                    PiPManager.shared.contentVC.updateCommittedTranslation(english: finalEn, vietnamese: vi)
                 }
             )
         }
     }
 
-    private func renderTranscriptHistory() {
-        let prevOffset = transcriptScroll.contentOffset
-        transcriptStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for turn in historyTurns {
-            transcriptStack.addArrangedSubview(buildHelloTalkCaptionCard(turn))
+    @discardableResult
+    func appendTranscriptTurn(
+        english: String,
+        vietnamese: String,
+        accentColor: UIColor = HTTheme.htBlue,
+        speakerTag: String = "Người nói A",
+        animatedScroll: Bool = true
+    ) -> UUID {
+        let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
+
+        let turn = TranscriptTurn(english: english, vietnamese: vietnamese, accentColor: accentColor, speakerTag: speakerTag)
+        historyTurns.append(turn)
+
+        var nextAnchor = anchor
+        if historyTurns.count > 60 {
+            let evicted = historyTurns.removeFirst()
+            if let evictedCard = cardViewsByTurnId.removeValue(forKey: evicted.id) {
+                if anchor?.card === evictedCard,
+                   let fallbackCard = transcriptStack.arrangedSubviews.dropFirst().first as? TranscriptCardView {
+                    let frameInScroll = fallbackCard.convert(fallbackCard.bounds, to: transcriptScroll)
+                    let viewportTop = transcriptScroll.contentOffset.y + transcriptScroll.adjustedContentInset.top
+                    nextAnchor = TranscriptAnchor(card: fallbackCard, offsetFromViewportTop: frameInScroll.minY - viewportTop)
+                }
+                transcriptStack.removeArrangedSubview(evictedCard)
+                evictedCard.removeFromSuperview()
+            }
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self = self else { return }
-            let sv = self.transcriptScroll
-            if self.isTranscriptPinnedToBottom {
-                let bottomOffset = CGPoint(x: 0, y: max(0, sv.contentSize.height - sv.bounds.height + 10))
-                sv.setContentOffset(bottomOffset, animated: true)
-                self.scrollToLatestButton.isHidden = true
-            } else {
-                let maxOffsetY = max(0, sv.contentSize.height - sv.bounds.height)
-                sv.setContentOffset(CGPoint(x: 0, y: min(prevOffset.y, maxOffsetY)), animated: false)
-                self.scrollToLatestButton.isHidden = false
+        let card = TranscriptCardView(
+            turn: turn,
+            displayMode: displayMode,
+            sourceBadge: SpeechManager.shared.sourceLanguage.shortBadge,
+            onWordTapTarget: self,
+            onWordTapAction: #selector(handleTranscriptWordTap(_:))
+        )
+        cardViewsByTurnId[turn.id] = card
+        transcriptStack.addArrangedSubview(card)
+
+        UIView.performWithoutAnimation {
+            view.layoutIfNeeded()
+            transcriptScroll.layoutIfNeeded()
+        }
+
+        if isTranscriptPinnedToBottom {
+            scrollTranscriptToBottom(animated: animatedScroll)
+            scrollToLatestButton.isHidden = true
+        } else {
+            restoreTranscriptAnchor(nextAnchor)
+            scrollToLatestButton.isHidden = false
+        }
+        return turn.id
+    }
+
+    func updateTranscriptTurnTranslation(turnId: UUID, vietnamese: String) {
+        guard let idx = historyTurns.firstIndex(where: { $0.id == turnId }) else { return }
+        historyTurns[idx].vietnamese = vietnamese
+        guard let card = cardViewsByTurnId[turnId] else { return }
+
+        let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
+        UIView.performWithoutAnimation {
+            card.updateVietnamese(vietnamese)
+            view.layoutIfNeeded()
+            transcriptScroll.layoutIfNeeded()
+        }
+
+        if isTranscriptPinnedToBottom {
+            scrollTranscriptToBottom(animated: false)
+            scrollToLatestButton.isHidden = true
+        } else {
+            restoreTranscriptAnchor(anchor)
+            scrollToLatestButton.isHidden = false
+        }
+    }
+
+    private func rebuildTranscriptCards() {
+        let priorAnchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
+        let anchorTurnId = priorAnchor?.card.turnId
+        let anchorOffsetY = priorAnchor?.offsetFromViewportTop ?? 0
+
+        UIView.performWithoutAnimation {
+            cardViewsByTurnId.removeAll()
+            transcriptStack.arrangedSubviews.forEach {
+                transcriptStack.removeArrangedSubview($0)
+                $0.removeFromSuperview()
+            }
+            for turn in historyTurns {
+                let card = TranscriptCardView(
+                    turn: turn,
+                    displayMode: displayMode,
+                    sourceBadge: SpeechManager.shared.sourceLanguage.shortBadge,
+                    onWordTapTarget: self,
+                    onWordTapAction: #selector(handleTranscriptWordTap(_:))
+                )
+                cardViewsByTurnId[turn.id] = card
+                transcriptStack.addArrangedSubview(card)
+            }
+            view.layoutIfNeeded()
+            transcriptScroll.layoutIfNeeded()
+        }
+
+        if isTranscriptPinnedToBottom {
+            scrollTranscriptToBottom(animated: false)
+            scrollToLatestButton.isHidden = true
+        } else if let aid = anchorTurnId, let card = cardViewsByTurnId[aid] {
+            restoreTranscriptAnchor(TranscriptAnchor(card: card, offsetFromViewportTop: anchorOffsetY))
+            scrollToLatestButton.isHidden = false
+        }
+    }
+
+    private func captureTranscriptAnchor() -> TranscriptAnchor? {
+        let sv = transcriptScroll
+        let viewportTop = sv.contentOffset.y + sv.adjustedContentInset.top
+        for subview in transcriptStack.arrangedSubviews {
+            guard let card = subview as? TranscriptCardView else { continue }
+            let frameInScroll = card.convert(card.bounds, to: sv)
+            if frameInScroll.maxY > viewportTop + 1 {
+                return TranscriptAnchor(card: card, offsetFromViewportTop: frameInScroll.minY - viewportTop)
+            }
+        }
+        return nil
+    }
+
+    private func restoreTranscriptAnchor(_ anchor: TranscriptAnchor?) {
+        guard let anchor = anchor, anchor.card.superview != nil else { return }
+        let sv = transcriptScroll
+        let frameInScroll = anchor.card.convert(anchor.card.bounds, to: sv)
+        let targetY = frameInScroll.minY - anchor.offsetFromViewportTop - sv.adjustedContentInset.top
+        let clampedY = min(max(0, targetY), transcriptMaxOffsetY)
+        applyTranscriptContentOffset(CGPoint(x: 0, y: clampedY), animated: false)
+    }
+
+    private func scrollTranscriptToBottom(animated: Bool) {
+        let targetY = transcriptMaxOffsetY
+        applyTranscriptContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
+    }
+
+    private func applyTranscriptContentOffset(_ offset: CGPoint, animated: Bool) {
+        isProgrammaticTranscriptScroll = true
+        transcriptScroll.setContentOffset(offset, animated: animated)
+        if !animated {
+            isProgrammaticTranscriptScroll = false
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                self?.isProgrammaticTranscriptScroll = false
             }
         }
     }
 
-    @objc private func onScrollToLatestTapped() {
-        isTranscriptPinnedToBottom = true
-        scrollToLatestButton.isHidden = true
-        let bottomOffset = CGPoint(x: 0, y: max(0, transcriptScroll.contentSize.height - transcriptScroll.bounds.height + 10))
-        transcriptScroll.setContentOffset(bottomOffset, animated: true)
+    /// Simulates user scrolling transcript programmatically in unit tests using exact bottom-snap rules.
+    func simulateUserScrollTranscript(toOffsetY y: CGFloat) {
+        let clampedY = min(max(0, y), transcriptMaxOffsetY)
+        transcriptScroll.setContentOffset(CGPoint(x: 0, y: clampedY), animated: false)
+        let distFromBottom = transcriptMaxOffsetY - clampedY
+        if transcriptMaxOffsetY <= bottomSnapThreshold || distFromBottom <= bottomSnapThreshold {
+            isTranscriptPinnedToBottom = true
+            scrollToLatestButton.isHidden = true
+        } else {
+            isTranscriptPinnedToBottom = false
+            scrollToLatestButton.isHidden = false
+        }
     }
 
-    private func buildHelloTalkCaptionCard(_ turn: TranscriptTurn) -> UIView {
-        let card = UIView()
-        card.backgroundColor = HTTheme.surface
-        card.layer.cornerRadius = 12
-        card.layer.borderWidth = 1
-        card.layer.borderColor = HTTheme.border.cgColor
-
-        let col = UIStackView()
-        col.axis = .vertical
-        col.spacing = 4
-        col.translatesAutoresizingMaskIntoConstraints = false
-
-        let topMeta = UIStackView()
-        topMeta.axis = .horizontal
-        topMeta.alignment = .center
-        topMeta.spacing = 6
-
-        let dot = UIView()
-        dot.backgroundColor = turn.accentColor
-        dot.layer.cornerRadius = 4
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.widthAnchor.constraint(equalToConstant: 8).isActive = true
-        dot.heightAnchor.constraint(equalToConstant: 8).isActive = true
-
-        let speakerLbl = UILabel()
-        speakerLbl.text = "\(turn.speakerTag) • \(SpeechManager.shared.sourceLanguage.shortBadge)"
-        speakerLbl.textColor = HTTheme.textMuted
-        speakerLbl.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
-
-        topMeta.addArrangedSubview(dot)
-        topMeta.addArrangedSubview(speakerLbl)
-        col.addArrangedSubview(topMeta)
-
-        if displayMode != .vietnameseOnly {
-            let enTv = UITextView()
-            enTv.backgroundColor = .clear
-            enTv.isEditable = false
-            enTv.isScrollEnabled = false
-            enTv.textContainerInset = .zero
-            enTv.textContainer.lineFragmentPadding = 0
-            enTv.text = turn.english
-            enTv.textColor = .white
-            enTv.font = UIFont.systemFont(ofSize: 14.5, weight: .semibold)
-            enTv.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTranscriptWordTap(_:))))
-            col.addArrangedSubview(enTv)
-        }
-
-        if displayMode != .originalOnly && !turn.vietnamese.isEmpty {
-            let viLbl = UILabel()
-            viLbl.text = "🇻🇳 \(turn.vietnamese)"
-            viLbl.textColor = HTTheme.skyCyan
-            viLbl.font = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 15.5 : 14, weight: .medium)
-            viLbl.numberOfLines = 0
-            col.addArrangedSubview(viLbl)
-        }
-
-        card.addSubview(col)
-        NSLayoutConstraint.activate([
-            col.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
-            col.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
-            col.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            col.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10)
-        ])
-        return card
+    @objc func onScrollToLatestTapped() {
+        isTranscriptPinnedToBottom = true
+        scrollToLatestButton.isHidden = true
+        scrollTranscriptToBottom(animated: true)
     }
 
     @objc private func handleTranscriptWordTap(_ gesture: UITapGestureRecognizer) {
@@ -1584,14 +1800,20 @@ final class MainViewController: UIViewController {
 
 extension MainViewController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === transcriptScroll else { return }
-        let distFromBottom = scrollView.contentSize.height - (scrollView.contentOffset.y + scrollView.bounds.height)
-        if scrollView.contentSize.height <= scrollView.bounds.height + 20 || distFromBottom <= 60 {
+        guard scrollView === transcriptScroll, !isProgrammaticTranscriptScroll else { return }
+        let maxY = transcriptMaxOffsetY
+        let distFromBottom = maxY - scrollView.contentOffset.y
+        if maxY <= bottomSnapThreshold || distFromBottom <= bottomSnapThreshold {
             isTranscriptPinnedToBottom = true
             scrollToLatestButton.isHidden = true
         } else if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
             isTranscriptPinnedToBottom = false
             scrollToLatestButton.isHidden = false
         }
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard scrollView === transcriptScroll else { return }
+        isProgrammaticTranscriptScroll = false
     }
 }
