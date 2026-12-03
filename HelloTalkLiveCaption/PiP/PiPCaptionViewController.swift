@@ -501,9 +501,19 @@ final class PiPCaptionContentViewController: UIViewController {
 
         let activeGap: CGFloat = (enDrawH > 0 && viDrawH > 0) ? 2 : 0
         let activeTotalH = enDrawH + activeGap + viDrawH
-        let activeTop = max(bodyTop, bodyBottom - activeTotalH)
+        let activeTop = bodyTop
 
-        // Pack previous turns bottom-up cleanly inside [bodyTop, activeTop - 5]
+        var actY = activeTop
+        if let ea = enAttr {
+            ea.draw(with: CGRect(x: padX, y: actY, width: contentW, height: enDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            actY += enDrawH + activeGap
+        }
+        if let va = viAttr {
+            va.draw(with: CGRect(x: padX, y: actY, width: contentW, height: viDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        }
+
+        // Pack previous turns top-down cleanly inside [bodyTop + activeTotalH + 5, bodyBottom]
+        let priorStartY = bodyTop + activeTotalH + 5
         let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
         let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
         let smallOrigFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.0, 11), 15), weight: .medium)
@@ -519,7 +529,7 @@ final class PiPCaptionContentViewController: UIViewController {
 
         var prepared: [PreparedBlock] = []
         var usedPriorH: CGFloat = 0
-        let availPriorH = max(0, activeTop - 5 - bodyTop)
+        let availPriorH = max(0, bodyBottom - priorStartY)
 
         for entry in priorPool.reversed() {
             var oAttr: NSAttributedString?
@@ -557,8 +567,8 @@ final class PiPCaptionContentViewController: UIViewController {
             if prepared.count >= 5 { break }
         }
 
-        var drawY = max(bodyTop, activeTop - 4 - usedPriorH)
-        for block in prepared.reversed() {
+        var drawY = priorStartY
+        for block in prepared {
             if let oa = block.orig {
                 oa.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.origH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
                 drawY += block.origH
@@ -568,15 +578,6 @@ final class PiPCaptionContentViewController: UIViewController {
                 drawY += block.viH
             }
             drawY += 3
-        }
-
-        var actY = activeTop
-        if let ea = enAttr {
-            ea.draw(with: CGRect(x: padX, y: actY, width: contentW, height: enDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            actY += enDrawH + activeGap
-        }
-        if let va = viAttr {
-            va.draw(with: CGRect(x: padX, y: actY, width: contentW, height: viDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
     }
 }
