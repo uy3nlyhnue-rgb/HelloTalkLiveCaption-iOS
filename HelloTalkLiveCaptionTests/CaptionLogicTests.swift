@@ -1,4 +1,5 @@
 import XCTest
+import AVKit
 @testable import HelloTalkLiveCaption
 
 final class CaptionLogicTests: XCTestCase {
@@ -206,6 +207,8 @@ final class CaptionLogicTests: XCTestCase {
             vc.pushCommittedSentence(english: "Turn \(i)", vietnamese: "Lượt \(i)", previousEn: nil, previousVi: nil)
         }
         XCTAssertNotNil(vc.renderPixelBuffer())
+        XCTAssertNotNil(vc.renderPreviewImage())
+        XCTAssertTrue(PiPManager.shared.callVC is AVPictureInPictureVideoCallViewController)
     }
 
     func testSourceLanguagesAndCjkFormatting() {

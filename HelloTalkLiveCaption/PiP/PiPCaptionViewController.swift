@@ -17,8 +17,8 @@ enum CaptionDisplayMode: Int, CaseIterable {
     }
 }
 
-/// Layer-backed view hosting AVSampleBufferDisplayLayer for iOS Picture-in-Picture
-/// with interactive playback/skip overlay buttons right inside the floating PiP window.
+/// Layer-backed view hosting AVSampleBufferDisplayLayer inside AVPictureInPictureVideoCallViewController
+/// so frames keep updating cleanly in the background over HelloTalk with zero YouTube transport bar.
 final class SampleBufferContainerView: UIView {
     override class var layerClass: AnyClass {
         return AVSampleBufferDisplayLayer.self
@@ -45,8 +45,26 @@ final class SampleBufferContainerView: UIView {
     }
 }
 
-/// Renders HelloTalk Voice Room "CC" Live Caption cards into 2x Retina BGRA pixel buffers
-/// with 0%..100% alpha transparency and up to 4 stacked recent turns in Large preset.
+/// Video-Call style PiP ViewController (completely different from YouTube PiP: no ↺15 / ▶/⏸ / ↻15 bar).
+final class PiPCallContainerViewController: AVPictureInPictureVideoCallViewController {
+    let sampleView = SampleBufferContainerView()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        sampleView.frame = view.bounds
+        sampleView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(sampleView)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        sampleView.frame = view.bounds
+    }
+}
+
+/// Renders HelloTalk Voice Room "CC" Live Caption cards into 2x Retina BGRA frames (for Call PiP)
+/// and UIImage previews (for the Main App preview box) using one shared layout renderer.
 final class PiPCaptionContentViewController: UIViewController {
 
     private struct CaptionEntry {
@@ -68,7 +86,7 @@ final class PiPCaptionContentViewController: UIViewController {
     var isTranslateVisible: Bool { displayMode != .originalOnly }
     private(set) var isPausedState = false
     private(set) var currentThemeIndex = 0
-    private(set) var currentOpacity: CGFloat = 0.72
+    private(set) var currentOpacity: CGFloat = 0.78
     private(set) var currentSizePreset = 1
     private(set) var currentFontSizePt: CGFloat = 17
 
@@ -77,7 +95,7 @@ final class PiPCaptionContentViewController: UIViewController {
     static func sizeForPreset(_ preset: Int) -> CGSize {
         switch preset {
         case 0: return CGSize(width: 400, height: 140) // Nhỏ
-        case 2: return CGSize(width: 460, height: 248) // Lớn (gọn đẹp không che app, dồn sát đáy)
+        case 2: return CGSize(width: 460, height: 248) // Lớn (gọn đẹp, dồn sát đáy)
         default: return CGSize(width: 440, height: 192) // Vừa
         }
     }
@@ -238,7 +256,18 @@ final class PiPCaptionContentViewController: UIViewController {
         return shadow
     }
 
-    /// Renders HelloTalk-styled translucent CC card into an IOSurface-backed BGRA CVPixelBuffer.
+    /// Renders in-app preview image matching the Call PiP frame identically.
+    func renderPreviewImage() -> UIImage? {
+        let logical = Self.sizeForPreset(currentSizePreset)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: logical, format: format).image { rendererCtx in
+            drawCaption(in: rendererCtx.cgContext, logical: logical)
+        }
+    }
+
+    /// Renders HelloTalk-styled Call PiP card into an IOSurface-backed BGRA CVPixelBuffer.
     func renderPixelBuffer() -> CVPixelBuffer? {
         let logical = Self.sizeForPreset(currentSizePreset)
         let width = Int(logical.width * 2)
@@ -280,6 +309,11 @@ final class PiPCaptionContentViewController: UIViewController {
         UIGraphicsPushContext(ctx)
         defer { UIGraphicsPopContext() }
 
+        drawCaption(in: ctx, logical: logical)
+        return pb
+    }
+
+    private func drawCaption(in ctx: CGContext, logical: CGSize) {
         let alpha = Self.clampOpacity(currentOpacity)
         ctx.clear(CGRect(origin: .zero, size: logical))
 
@@ -312,18 +346,18 @@ final class PiPCaptionContentViewController: UIViewController {
 
         let htBlue = UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: max(0.35, alpha))
         htBlue.setFill()
-        ctx.fill(CGRect(x: 0, y: 0, width: logical.width, height: 2))
+        ctx.fill(CGRect(x: 0, y: 0, width: logical.width, height: 2.5))
 
         let shadow = captionTextShadow()
         let padX: CGFloat = 12
         let contentW = logical.width - padX * 2
-        var curY: CGFloat = 6
+        var curY: CGFloat = 7
 
-        // 1. HelloTalk "CC" Pill + Language Pair + Audio Telemetry
-        let ccRect = CGRect(x: padX, y: curY, width: 22, height: 15)
-        let ccPath = UIBezierPath(roundedRect: ccRect, cornerRadius: 4)
+        // 1. Clean Call-PiP Header (no YouTube chrome; room on left/right corners for Apple X and ⤢)
+        let leftInset: CGFloat = 34
+        let ccRect = CGRect(x: padX + leftInset, y: curY, width: 22, height: 15)
         (isPausedState ? UIColor(red: 239/255, green: 68/255, blue: 68/255, alpha: 0.95) : UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: 0.95)).setFill()
-        ccPath.fill()
+        UIBezierPath(roundedRect: ccRect, cornerRadius: 4).fill()
 
         let ccStyle = NSMutableParagraphStyle()
         ccStyle.alignment = .center
@@ -336,7 +370,7 @@ final class PiPCaptionContentViewController: UIViewController {
             ]
         ).draw(in: CGRect(x: ccRect.minX, y: ccRect.minY + 1.5, width: ccRect.width, height: 13))
 
-        let statusText = "\(sourceBadgeText)⇄🇻🇳 • \(displayMode.title) • \(routeBadgeText)"
+        let statusText = "\(sourceBadgeText)⇄🇻🇳 • \(routeBadgeText)"
         NSAttributedString(
             string: statusText,
             attributes: [
@@ -346,8 +380,8 @@ final class PiPCaptionContentViewController: UIViewController {
                     : UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1.0),
                 .shadow: shadow
             ]
-        ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: contentW - 28, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-        curY += 18
+        ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: contentW - leftInset - 62, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        curY += 20
 
         // 2. Active Vietnamese PTT Banner (clean 1-line listening OR 2-line ĐỌC + Phiên âm)
         if !pttStatusText.isEmpty {
@@ -380,14 +414,13 @@ final class PiPCaptionContentViewController: UIViewController {
             curY += bannerH + 5
         }
 
+        // Full remaining bottom area (NO wasted YouTube transport legend!)
         let bodyTop = curY
-        let footerH: CGFloat = 19
-        let bodyBottom = logical.height - footerH - 5
+        let bodyBottom = logical.height - 8
         let totalAvailH = max(40, bodyBottom - bodyTop)
 
-        // 3. Measure Active Live Turn first so it sits flush at bottom (zero black void!)
-        let maxActiveOrigH = (displayMode == .bilingual) ? (totalAvailH * 0.38) : (totalAvailH * 0.65)
-        let maxActiveViH = (displayMode == .vietnameseOnly) ? (totalAvailH * 0.65) : (totalAvailH * 0.36)
+        let maxActiveOrigH = (displayMode == .bilingual) ? (totalAvailH * 0.40) : (totalAvailH * 0.68)
+        let maxActiveViH = (displayMode == .vietnameseOnly) ? (totalAvailH * 0.68) : (totalAvailH * 0.38)
 
         var enAttr: NSAttributedString?
         var enDrawH: CGFloat = 0
@@ -426,7 +459,7 @@ final class PiPCaptionContentViewController: UIViewController {
         let activeTotalH = enDrawH + activeGap + viDrawH
         let activeTop = max(bodyTop, bodyBottom - activeTotalH)
 
-        // 4. Pack previous turns bottom-up cleanly inside [bodyTop, activeTop - 5] without clipping glyphs
+        // Pack previous turns bottom-up cleanly inside [bodyTop, activeTop - 5]
         let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
         let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
         let smallOrigFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.0, 11), 15), weight: .medium)
@@ -480,7 +513,6 @@ final class PiPCaptionContentViewController: UIViewController {
             if prepared.count >= 5 { break }
         }
 
-        // Draw fitted prior turns anchored right above activeTop so zero empty gap sits above or below
         var drawY = max(bodyTop, activeTop - 4 - usedPriorH)
         for block in prepared.reversed() {
             if let oa = block.orig {
@@ -494,7 +526,6 @@ final class PiPCaptionContentViewController: UIViewController {
             drawY += 3
         }
 
-        // Draw Active Live Turn anchored at bodyBottom
         var actY = activeTop
         if let ea = enAttr {
             ea.draw(with: CGRect(x: padX, y: actY, width: contentW, height: enDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
@@ -503,87 +534,63 @@ final class PiPCaptionContentViewController: UIViewController {
         if let va = viAttr {
             va.draw(with: CGRect(x: padX, y: actY, width: contentW, height: viDrawH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
-
-        // 5. Interactive Footer Bar (Alpha scales cleanly with slider down to 0%)
-        let legendRect = CGRect(x: 0, y: logical.height - footerH, width: logical.width, height: footerH)
-        if alpha > 0.02 {
-            UIColor(red: 10/255, green: 15/255, blue: 28/255, alpha: min(0.82, alpha * 0.90)).setFill()
-            ctx.fill(legendRect)
-        }
-
-        let pStyle = NSMutableParagraphStyle()
-        pStyle.alignment = .center
-        let legendStr = isPttActiveBanner
-            ? "↺15 Làm mới Mic   •   ▶/⏸ Dừng   •   ↻15 ⏹ DỊCH NGAY"
-            : "↺15 Làm mới Mic   •   ▶/⏸ Dừng   •   ↻15 🎙 Nói Việt"
-        NSAttributedString(
-            string: legendStr,
-            attributes: [
-                .font: UIFont.systemFont(ofSize: 10.5, weight: .bold),
-                .foregroundColor: isPttActiveBanner
-                    ? UIColor(red: 248/255, green: 113/255, blue: 113/255, alpha: 1.0)
-                    : UIColor(red: 125/255, green: 211/255, blue: 252/255, alpha: 0.98),
-                .paragraphStyle: pStyle,
-                .shadow: shadow
-            ]
-        ).draw(with: legendRect.insetBy(dx: 8, dy: 2.5), options: [.usesLineFragmentOrigin], context: nil)
-
-        return pb
     }
 }
 
-final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
+final class PiPManager: NSObject, AVPictureInPictureControllerDelegate {
     static let shared = PiPManager()
 
     private var pipController: AVPictureInPictureController?
     let contentVC = PiPCaptionContentViewController()
-    let sampleView = SampleBufferContainerView()
+    let callVC = PiPCallContainerViewController()
+    private weak var previewImageView: UIImageView?
 
     private var frameCounter: Int = 0
-    private var isPiPPlayingState = true
     private var heartbeatTimer: DispatchSourceTimer?
 
     var onPiPStatusChanged: ((Bool) -> Void)?
     var onPiPPlayPauseToggled: ((Bool) -> Void)?
-    var onPiPSkipBackward: (() -> Void)? // ↺15 -> Làm mới Mic
-    var onPiPSkipForward: (() -> Void)?  // ↻15 -> 🎙 Nói Việt
+    var onPiPSkipBackward: (() -> Void)?
+    var onPiPSkipForward: (() -> Void)?
 
     private override init() {
         super.init()
-        sampleView.displayLayer.videoGravity = .resizeAspect
+        callVC.sampleView.displayLayer.videoGravity = .resizeAspect
         contentVC.onStateUpdated = { [weak self] in
+            self?.syncCallPreferredSize()
             self?.renderAndEnqueueFrame()
         }
     }
 
-    func setupPiP(with hostContainer: UIView) {
-        sampleView.frame = hostContainer.bounds
-        sampleView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        if sampleView.superview !== hostContainer {
-            sampleView.removeFromSuperview()
-            hostContainer.addSubview(sampleView)
-        }
-
+    func setupPiP(with hostContainer: UIView, previewImageView: UIImageView? = nil) {
+        self.previewImageView = previewImageView
+        syncCallPreferredSize()
         renderAndEnqueueFrame()
 
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         let source = AVPictureInPictureController.ContentSource(
-            sampleBufferDisplayLayer: sampleView.displayLayer,
-            playbackDelegate: self
+            activeVideoCallSourceView: hostContainer,
+            contentViewController: callVC
         )
         pipController = AVPictureInPictureController(contentSource: source)
         pipController?.canStartPictureInPictureAutomaticallyFromInline = true
-        pipController?.requiresLinearPlayback = false
         pipController?.delegate = self
     }
 
+    private func syncCallPreferredSize() {
+        let size = PiPCaptionContentViewController.sizeForPreset(contentVC.currentSizePreset)
+        callVC.preferredContentSize = size
+        if callVC.view.bounds.size != size {
+            callVC.view.frame = CGRect(origin: .zero, size: size)
+        }
+    }
+
     func setPlayingState(_ playing: Bool) {
-        isPiPPlayingState = playing
         contentVC.setPausedState(!playing)
-        pipController?.invalidatePlaybackState()
     }
 
     func startPiP() {
+        syncCallPreferredSize()
         renderAndEnqueueFrame()
         startHeartbeat()
         guard let pip = pipController else { return }
@@ -606,7 +613,7 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     private func startHeartbeat() {
         stopHeartbeat()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 12.0, repeating: 12.0)
+        timer.schedule(deadline: .now() + 10.0, repeating: 10.0)
         timer.setEventHandler { [weak self] in
             self?.renderAndEnqueueFrame()
         }
@@ -620,14 +627,18 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     }
 
     func renderAndEnqueueFrame() {
-        if sampleView.displayLayer.status == .failed {
-            sampleView.displayLayer.flush()
+        if let imgView = previewImageView {
+            imgView.image = contentVC.renderPreviewImage()
+        }
+        let layer = callVC.sampleView.displayLayer
+        if layer.status == .failed {
+            layer.flush()
         }
         guard let pb = contentVC.renderPixelBuffer() else { return }
         frameCounter = (frameCounter + 1) % 60000
         let pts = 1800.0 + Double(frameCounter) * 0.01
         if let sb = createSampleBuffer(from: pb, ptsSeconds: pts) {
-            sampleView.displayLayer.enqueue(sb)
+            layer.enqueue(sb)
         }
     }
 
@@ -678,42 +689,5 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         renderAndEnqueueFrame()
         onPiPStatusChanged?(false)
-    }
-
-    // MARK: - AVPictureInPictureSampleBufferPlaybackDelegate
-
-    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {
-        isPiPPlayingState = playing
-        DispatchQueue.main.async { [weak self] in
-            self?.onPiPPlayPauseToggled?(playing)
-            self?.pipController?.invalidatePlaybackState()
-        }
-    }
-
-    func pictureInPictureControllerTimeRangeForPlayback(_ pictureInPictureController: AVPictureInPictureController) -> CMTimeRange {
-        return CMTimeRange(start: .zero, duration: CMTime(seconds: 3600, preferredTimescale: 600))
-    }
-
-    func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
-        return !isPiPPlayingState
-    }
-
-    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
-        DispatchQueue.main.async { [weak self] in
-            self?.renderAndEnqueueFrame()
-        }
-    }
-
-    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) {
-        let secs = CMTimeGetSeconds(skipInterval)
-        DispatchQueue.main.async { [weak self] in
-            if secs < 0 {
-                self?.onPiPSkipBackward?()
-            } else {
-                self?.onPiPSkipForward?()
-            }
-            self?.pipController?.invalidatePlaybackState()
-            completionHandler()
-        }
     }
 }

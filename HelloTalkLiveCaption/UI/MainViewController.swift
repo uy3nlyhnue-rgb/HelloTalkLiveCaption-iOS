@@ -142,6 +142,14 @@ final class MainViewController: UIViewController {
         return v
     }()
 
+    private let previewImageView: UIImageView = {
+        let iv = UIImageView()
+        iv.contentMode = .scaleAspectFit
+        iv.backgroundColor = .clear
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        return iv
+    }()
+
     // Audio Source Bar (Mic iPhone A2DP / Mic Bluetooth / Broadcast Nội Bộ + Picker)
     private let audioModeSegment: UISegmentedControl = {
         let sc = UISegmentedControl(items: AudioInputMode.allCases.map { $0.title })
@@ -614,6 +622,14 @@ final class MainViewController: UIViewController {
             view.addSubview($0)
         }
 
+        previewContainer.addSubview(previewImageView)
+        NSLayoutConstraint.activate([
+            previewImageView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
+            previewImageView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
+            previewImageView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
+            previewImageView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor)
+        ])
+
         transcriptScroll.addSubview(transcriptStack)
         quickReplyScroll.addSubview(quickReplyStack)
 
@@ -674,7 +690,14 @@ final class MainViewController: UIViewController {
     }
 
     private func wireLogic() {
-        PiPManager.shared.setupPiP(with: previewContainer)
+        PiPManager.shared.setupPiP(with: previewContainer, previewImageView: previewImageView)
+        NotificationCenter.default.addObserver(
+            forName: .htTriggerVietnamesePttFromIntent,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.togglePiPVietnamesePtt()
+        }
         PiPManager.shared.onPiPPlayPauseToggled = { [weak self] playing in
             guard let self = self, self.isRunning else { return }
             self.isPaused = !playing
@@ -927,12 +950,13 @@ final class MainViewController: UIViewController {
         let msg = """
         Cho iPhone 14 Plus + Soundcore R50i NC khi mở HelloTalk:
 
-        1️⃣ Kết nối sẵn Soundcore R50i NC trong Bluetooth.
-        2️⃣ Chọn 'Nội Bộ Bluetooth' → bấm 'CC Bật Live (PiP)' → bấm '📡 Bật Truyền Phát' → chọn HT LiveCaption.
-        3️⃣ Nếu cài qua Sideloadly báo EPERM (Apple chặn mạng cục bộ với Free ID), thử cài qua SideStore/AltStore (hỗ trợ App Group) HOẶC dùng tab 'Mic iPhone (A2DP)' khi nghe loa ngoài.
-        4️⃣ Chạm chữ trong danh sách để tra từ & lưu Sổ từ vựng.
+        1️⃣ Kết nối Soundcore R50i NC → chọn 'Nội Bộ Bluetooth' → bấm 'CC Bật Live (PiP)' → '📡 Bật Truyền Phát'.
+        2️⃣ Khung PiP kiểu Call sạch gọn (bỏ sạch thanh tua YouTube). Để nói Việt→Anh ngay khi đang ở màn hình HelloTalk:
+           • Cách 1 (1 chạm nổi trên màn hình): Bật 'AssistiveTouch' (Nút Home ảo) trong Cài đặt Trợ năng → gán 1 chạm = Phím tắt 'Nói Việt Live'!
+           • Cách 2 (Không cần nút): Cài 'Chạm mặt sau 2 lần (Back Tap)' = 'Nói Việt Live'.
+           • Cách 3: Chạm biểu tượng ⤢ ở góc trên PiP để bật app 1 giây và giữ nút '🎙 Việt→Anh'.
         """
-        let alert = UIAlertController(title: "🎧 Hướng dẫn Bluetooth & HelloTalk", message: msg, preferredStyle: .alert)
+        let alert = UIAlertController(title: "🎧 Hướng dẫn Bluetooth & Nói Việt nhanh", message: msg, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Đã hiểu", style: .default))
         present(alert, animated: true)
     }
@@ -1300,7 +1324,9 @@ final class MainViewController: UIViewController {
             }
             do {
                 try SpeechManager.shared.startListening()
-                PiPManager.shared.startPiP()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    PiPManager.shared.startPiP()
+                }
                 self.isRunning = true
                 self.updateRouteIndicator()
                 self.toggleButton.setTitle("CC Dừng Live", for: .normal)
