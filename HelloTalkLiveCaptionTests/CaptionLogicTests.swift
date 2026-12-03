@@ -231,5 +231,21 @@ final class CaptionLogicTests: XCTestCase {
         let seg = SmartSentenceSegmenter()
         XCTAssertEqual(seg.formatSentence("你好吗", isFinal: true), "你好吗?")
         XCTAssertEqual(seg.formatSentence("元気ですか？", isFinal: true), "元気ですか？")
+        XCTAssertEqual(seg.formatSentence("오늘 어디 가요", isFinal: true), "오늘 어디 가요?")
+
+        var neuralCommitted: [String] = []
+        seg.onSentenceCommitted = { neuralCommitted.append($0) }
+        seg.onPartial("Where do you live? I want to visit", filterFillers: true)
+        XCTAssertEqual(neuralCommitted, ["Where do you live?"])
+
+        let cjkSeg = SmartSentenceSegmenter()
+        var cjkCommitted: [String] = []
+        cjkSeg.onSentenceCommitted = { cjkCommitted.append($0) }
+        cjkSeg.onPartial("今天天气真好。你想去哪里玩", filterFillers: true)
+        XCTAssertEqual(cjkCommitted, ["今天天气真好。"])
+
+        TranslationManager.shared.setSourceLanguage(.english)
+        XCTAssertEqual(TranslationManager.shared.normalizeSpokenSource("I'm gonna go soon"), "I'm going to go soon")
+        XCTAssertEqual(TranslationManager.shared.polishNaturalVietnamese("Tôi rất vui được gặp bạn"), "Mình rất vui được gặp bạn")
     }
 }

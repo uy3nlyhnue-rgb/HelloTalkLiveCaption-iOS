@@ -120,6 +120,9 @@ final class SpeechManager: NSObject {
     private let float16kFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)
     private var nativeConverter: AVAudioConverter?
     private var nativeTargetFormat: AVAudioFormat?
+    private var preRollBuffers: [AVAudioPCMBuffer] = []
+    private var preRollFrameCount: Int = 0
+    private var preRollFormat: AVAudioFormat?
 
     // Silent keep-alive audio player so iOS never suspends the app/PiP when user switches to HelloTalk Voice Room
     private var silentKeepAlivePlayer: AVAudioPlayer?
@@ -292,6 +295,9 @@ final class SpeechManager: NSObject {
         activeRequest = nil
         nativeConverter = nil
         nativeTargetFormat = nil
+        preRollBuffers.removeAll()
+        preRollFrameCount = 0
+        preRollFormat = nil
         audioLock.unlock()
 
         stopAudioEngineCapture()
@@ -352,6 +358,7 @@ final class SpeechManager: NSObject {
     func startVietnamesePtt(autoFinishOnSilence: Bool = false) {
         guard isListening else { return }
         cancelPttAutoTimers()
+        clearPreRollBuffer()
         latestViPttTranscript = ""
         isVietnamesePttActive = true
         if inputMode == .broadcastInternal {
@@ -394,6 +401,7 @@ final class SpeechManager: NSObject {
 
     func finishVietnamesePtt() -> String {
         cancelPttAutoTimers()
+        clearPreRollBuffer()
         let captured = latestViPttTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         latestViPttTranscript = ""
         isVietnamesePttActive = false
@@ -476,7 +484,7 @@ final class SpeechManager: NSObject {
 
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self = self, !self.isPaused else { return }
-            self.activeRequest?.append(buffer)
+            self.appendWithPreRoll(buffer, recordPreRoll: !self.isVietnamesePttActive)
             self.evaluateFloatEnergyTurn(buffer: buffer)
         }
         audioEngine.prepare()
@@ -714,7 +722,7 @@ final class SpeechManager: NSObject {
         if targetFmt.sampleRate == srcBuffer.format.sampleRate &&
             targetFmt.commonFormat == .pcmFormatFloat32 &&
             targetFmt.channelCount == srcBuffer.format.channelCount {
-            req.append(srcBuffer)
+            appendWithPreRoll(srcBuffer, recordPreRoll: !isVietnamesePttActive)
             return
         }
 
@@ -726,14 +734,14 @@ final class SpeechManager: NSObject {
         let converter = nativeConverter
         audioLock.unlock()
         guard let converter = converter else {
-            req.append(srcBuffer)
+            appendWithPreRoll(srcBuffer, recordPreRoll: !isVietnamesePttActive)
             return
         }
 
         let ratio = targetFmt.sampleRate / srcBuffer.format.sampleRate
         let outCapacity = AVAudioFrameCount(Double(srcBuffer.frameLength) * ratio + 16)
         guard let outBuf = AVAudioPCMBuffer(pcmFormat: targetFmt, frameCapacity: outCapacity) else {
-            req.append(srcBuffer)
+            appendWithPreRoll(srcBuffer, recordPreRoll: !isVietnamesePttActive)
             return
         }
 
@@ -750,10 +758,56 @@ final class SpeechManager: NSObject {
         }
 
         if convError == nil && outBuf.frameLength > 0 {
-            req.append(outBuf)
+            appendWithPreRoll(outBuf, recordPreRoll: !isVietnamesePttActive)
         } else {
-            req.append(srcBuffer)
+            appendWithPreRoll(srcBuffer, recordPreRoll: !isVietnamesePttActive)
         }
+    }
+
+    private func clonePCMBuffer(_ src: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard src.frameLength > 0,
+              let copy = AVAudioPCMBuffer(pcmFormat: src.format, frameCapacity: src.frameLength) else { return nil }
+        copy.frameLength = src.frameLength
+        let srcBufs = UnsafeMutableAudioBufferListPointer(src.mutableAudioBufferList)
+        let dstBufs = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        for i in 0..<min(srcBufs.count, dstBufs.count) {
+            if let sData = srcBufs[i].mData, let dData = dstBufs[i].mData {
+                let bytes = min(Int(srcBufs[i].mDataByteSize), Int(dstBufs[i].mDataByteSize))
+                memcpy(dData, sData, bytes)
+                dstBufs[i].mDataByteSize = UInt32(bytes)
+            }
+        }
+        return copy
+    }
+
+    private func appendWithPreRoll(_ buffer: AVAudioPCMBuffer, recordPreRoll: Bool) {
+        let cloned = recordPreRoll ? clonePCMBuffer(buffer) : nil
+        audioLock.lock()
+        let req = activeRequest
+        if let c = cloned {
+            if preRollFormat != c.format {
+                preRollBuffers.removeAll()
+                preRollFrameCount = 0
+                preRollFormat = c.format
+            }
+            preRollBuffers.append(c)
+            preRollFrameCount += Int(c.frameLength)
+            let maxFrames = max(4000, Int(c.format.sampleRate * 0.50))
+            while preRollFrameCount > maxFrames, let first = preRollBuffers.first {
+                preRollFrameCount -= Int(first.frameLength)
+                preRollBuffers.removeFirst()
+            }
+        }
+        audioLock.unlock()
+        req?.append(buffer)
+    }
+
+    private func clearPreRollBuffer() {
+        audioLock.lock()
+        preRollBuffers.removeAll()
+        preRollFrameCount = 0
+        preRollFormat = nil
+        audioLock.unlock()
     }
 
     private func stopUdpBroadcastReceiver() {
@@ -768,7 +822,7 @@ final class SpeechManager: NSObject {
 
     // MARK: - SFSpeechRecognizer Task Loop
 
-    private func beginRecognitionTask(forVietnamese: Bool) {
+    private func beginRecognitionTask(forVietnamese: Bool, replayPreRoll: Bool = false) {
         restartWorkItem?.cancel()
         audioLock.lock()
         taskGeneration &+= 1
@@ -785,11 +839,27 @@ final class SpeechManager: NSObject {
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         req.requiresOnDeviceRecognition = false
+        req.taskHint = .dictation
+        if #available(iOS 16.0, *) {
+            req.addsPunctuation = true
+        }
+        if !forVietnamese {
+            let vocabHints = VocabularyStore.shared.loadAll().prefix(40).map { $0.english }
+            if !vocabHints.isEmpty {
+                req.contextualStrings = Array(vocabHints)
+            }
+        }
+        let preRollSnapshot = (replayPreRoll && !forVietnamese) ? preRollBuffers : []
         activeRequest = req
         audioLock.unlock()
 
         oldReq?.endAudio()
         oldTask?.cancel()
+
+        // Feed ~0.5s buffered pre-roll so 28s task renewal never clips boundary words
+        for buf in preRollSnapshot {
+            req.append(buf)
+        }
 
         let recognizer = forVietnamese ? (viRecognizer ?? sourceRecognizer) : sourceRecognizer
         let newTask = recognizer?.recognitionTask(with: req) { [weak self] result, error in
@@ -823,7 +893,8 @@ final class SpeechManager: NSObject {
             }
 
             if (error != nil || result?.isFinal == true) && self.isListening && !self.isVietnamesePttActive {
-                self.scheduleTaskRestart(expectedGeneration: myGeneration)
+                let delay: TimeInterval = (result?.isFinal == true && error == nil) ? 0.12 : 0.45
+                self.scheduleTaskRestart(expectedGeneration: myGeneration, delay: delay)
             }
         }
 
@@ -860,7 +931,7 @@ final class SpeechManager: NSObject {
                 self.audioLock.lock()
                 self.nativeConverter = nil
                 self.audioLock.unlock()
-                self.beginRecognitionTask(forVietnamese: false)
+                self.beginRecognitionTask(forVietnamese: false, replayPreRoll: true)
             }
         }
         watchdogTimer = timer
@@ -872,7 +943,7 @@ final class SpeechManager: NSObject {
         watchdogTimer = nil
     }
 
-    private func scheduleTaskRestart(expectedGeneration: UInt64) {
+    private func scheduleTaskRestart(expectedGeneration: UInt64, delay: TimeInterval = 0.25) {
         restartWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self = self, self.isListening, !self.isVietnamesePttActive else { return }
@@ -880,10 +951,10 @@ final class SpeechManager: NSObject {
             let stillSame = (self.taskGeneration == expectedGeneration)
             self.audioLock.unlock()
             guard stillSame else { return }
-            self.beginRecognitionTask(forVietnamese: false)
+            self.beginRecognitionTask(forVietnamese: false, replayPreRoll: true)
         }
         restartWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     private func evaluateFloatEnergyTurn(buffer: AVAudioPCMBuffer) {

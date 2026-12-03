@@ -1212,15 +1212,29 @@ final class MainViewController: UIViewController {
         if displayMode != .originalOnly {
             let idx = historyTurns.count - 1
             let prevCtx = idx > 0 ? historyTurns[idx - 1].english : nil
-            TranslationManager.shared.translateFinal(text: finalEn, contextSentence: prevCtx) { [weak self] vi in
-                guard let self = self else { return }
-                self.lastCommittedVi = vi
-                if let matchIdx = self.historyTurns.lastIndex(where: { $0.english == finalEn }) {
-                    self.historyTurns[matchIdx].vietnamese = vi
-                    self.renderTranscriptHistory()
+            TranslationManager.shared.translateFinal(
+                text: finalEn,
+                contextSentence: prevCtx,
+                geminiApiKey: geminiKey,
+                onPolish: { [weak self] polishedVi in
+                    guard let self = self else { return }
+                    if self.lastCommittedEn == finalEn { self.lastCommittedVi = polishedVi }
+                    if let matchIdx = self.historyTurns.lastIndex(where: { $0.english == finalEn }) {
+                        self.historyTurns[matchIdx].vietnamese = polishedVi
+                        self.renderTranscriptHistory()
+                    }
+                    PiPManager.shared.contentVC.updateActiveCaption(english: finalEn, vietnamese: polishedVi)
+                },
+                completion: { [weak self] vi in
+                    guard let self = self else { return }
+                    self.lastCommittedVi = vi
+                    if let matchIdx = self.historyTurns.lastIndex(where: { $0.english == finalEn }) {
+                        self.historyTurns[matchIdx].vietnamese = vi
+                        self.renderTranscriptHistory()
+                    }
+                    PiPManager.shared.contentVC.updateActiveCaption(english: finalEn, vietnamese: vi)
                 }
-                PiPManager.shared.contentVC.updateActiveCaption(english: finalEn, vietnamese: vi)
-            }
+            )
         }
     }
 
