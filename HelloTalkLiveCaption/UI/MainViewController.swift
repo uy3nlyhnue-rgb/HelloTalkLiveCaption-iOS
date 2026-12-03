@@ -32,9 +32,12 @@ final class MainViewController: UIViewController {
     private var displayMode: CaptionDisplayMode = .bilingual
     private var isFilterFillers = true
     private var isAutoSpeakPtt = false
+    private var isPipCenterVietnamesePtt = true
     private var themeIndex = 0
     private var fontSizePt: CGFloat = 17
     private var pipSizePreset = 1
+    private var pipCustomWidth: CGFloat = 440
+    private var pipCustomHeight: CGFloat = 192
     private var pipOpacity: CGFloat = 0.84
 
     private var speakerParity = false
@@ -260,8 +263,8 @@ final class MainViewController: UIViewController {
     private let controlStrip: UIStackView = {
         let s = UIStackView()
         s.axis = .horizontal
-        s.spacing = 6
-        s.distribution = .fillEqually
+        s.spacing = 4
+        s.distribution = .fillProportionally
         s.translatesAutoresizingMaskIntoConstraints = false
         return s
     }()
@@ -277,6 +280,7 @@ final class MainViewController: UIViewController {
     private lazy var btnTheme = makeChipBtn("🎨", color: .white)
     private lazy var btnFilter = makeChipBtn("🧹 Lọc", color: HTTheme.skyCyan)
     private lazy var btnAutoSpeak = makeChipBtn("🔊 Mẫu", color: HTTheme.textMuted)
+    private lazy var btnPipAction = makeChipBtn("PiP:🎙Việt", color: HTTheme.greenLive)
     private lazy var btnPause = makeChipBtn("⏸", color: .white)
     private lazy var btnCopyAll = makeChipBtn("📋", color: .white)
     private lazy var btnClear = makeChipBtn("🗑", color: HTTheme.coral)
@@ -319,13 +323,56 @@ final class MainViewController: UIViewController {
     }()
 
     private let pipSizeSegment: UISegmentedControl = {
-        let sc = UISegmentedControl(items: ["Nhỏ", "Vừa", "Lớn"])
+        let sc = UISegmentedControl(items: ["Nhỏ", "Vừa", "Lớn", "Tùy ý"])
         sc.selectedSegmentIndex = 1
         sc.backgroundColor = HTTheme.surface
         sc.selectedSegmentTintColor = HTTheme.skyCyan
-        sc.setTitleTextAttributes([.foregroundColor: HTTheme.textMuted, .font: UIFont.systemFont(ofSize: 11, weight: .medium)], for: .normal)
-        sc.setTitleTextAttributes([.foregroundColor: HTTheme.bgPrimary, .font: UIFont.systemFont(ofSize: 11, weight: .bold)], for: .selected)
+        sc.setTitleTextAttributes([.foregroundColor: HTTheme.textMuted, .font: UIFont.systemFont(ofSize: 10.5, weight: .medium)], for: .normal)
+        sc.setTitleTextAttributes([.foregroundColor: HTTheme.bgPrimary, .font: UIFont.systemFont(ofSize: 10.5, weight: .bold)], for: .selected)
         return sc
+    }()
+
+    private let pipCustomSizeRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 6
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let pipWidthLabel: UILabel = {
+        let l = UILabel()
+        l.text = "Rộng: 440"
+        l.textColor = HTTheme.textMuted
+        l.font = UIFont.systemFont(ofSize: 10.5, weight: .medium)
+        return l
+    }()
+
+    private let pipWidthSlider: UISlider = {
+        let sl = UISlider()
+        sl.minimumValue = Float(PiPCaptionContentViewController.minCustomWidth)
+        sl.maximumValue = Float(PiPCaptionContentViewController.maxCustomWidth)
+        sl.value = 440
+        sl.tintColor = HTTheme.skyCyan
+        return sl
+    }()
+
+    private let pipHeightLabel: UILabel = {
+        let l = UILabel()
+        l.text = "Cao: 192"
+        l.textColor = HTTheme.textMuted
+        l.font = UIFont.systemFont(ofSize: 10.5, weight: .medium)
+        return l
+    }()
+
+    private let pipHeightSlider: UISlider = {
+        let sl = UISlider()
+        sl.minimumValue = Float(PiPCaptionContentViewController.minCustomHeight)
+        sl.maximumValue = Float(PiPCaptionContentViewController.maxCustomHeight)
+        sl.value = 192
+        sl.tintColor = HTTheme.htBlue
+        return sl
     }()
 
     private let opacityLabel: UILabel = {
@@ -515,7 +562,21 @@ final class MainViewController: UIViewController {
 
         themeIndex = ud.integer(forKey: "pip_theme_idx")
         pipSizePreset = ud.object(forKey: "pip_size_preset") as? Int ?? 1
-        pipSizeSegment.selectedSegmentIndex = min(max(pipSizePreset, 0), 2)
+        pipSizePreset = min(max(pipSizePreset, 0), 3)
+        pipSizeSegment.selectedSegmentIndex = pipSizePreset
+
+        let defaultSize = PiPCaptionContentViewController.sizeForPreset(pipSizePreset == 3 ? 1 : pipSizePreset)
+        let savedW = ud.object(forKey: "pip_custom_w") as? Double ?? Double(defaultSize.width)
+        let savedH = ud.object(forKey: "pip_custom_h") as? Double ?? Double(defaultSize.height)
+        let resolvedSize = (pipSizePreset == 3)
+            ? PiPCaptionContentViewController.clampCustomSize(CGSize(width: savedW, height: savedH))
+            : defaultSize
+        pipCustomWidth = resolvedSize.width
+        pipCustomHeight = resolvedSize.height
+        pipWidthSlider.value = Float(pipCustomWidth)
+        pipHeightSlider.value = Float(pipCustomHeight)
+        pipWidthLabel.text = "Rộng:\(Int(pipCustomWidth))"
+        pipHeightLabel.text = "Cao:\(Int(pipCustomHeight))"
 
         let savedOpacity = ud.object(forKey: "pip_opacity") as? Double ?? 0.72
         pipOpacity = PiPCaptionContentViewController.clampOpacity(CGFloat(savedOpacity))
@@ -533,6 +594,7 @@ final class MainViewController: UIViewController {
 
         isFilterFillers = ud.object(forKey: "filter_fillers") as? Bool ?? true
         isAutoSpeakPtt = ud.bool(forKey: "auto_speak_ptt")
+        isPipCenterVietnamesePtt = ud.object(forKey: "pip_center_vi_ptt") as? Bool ?? true
 
         let savedLang = SourceLanguage(rawValue: ud.integer(forKey: "source_lang")) ?? .english
         SpeechManager.shared.setSourceLanguage(savedLang)
@@ -547,7 +609,11 @@ final class MainViewController: UIViewController {
         broadcastRow.isHidden = (savedMode != .broadcastInternal)
 
         PiPManager.shared.contentVC.applyFontSize(fontSizePt)
-        PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
+        if pipSizePreset == 3 {
+            PiPManager.shared.contentVC.applyCustomSize(CGSize(width: pipCustomWidth, height: pipCustomHeight))
+        } else {
+            PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
+        }
         PiPManager.shared.contentVC.applyOpacity(pipOpacity)
         PiPManager.shared.contentVC.applyTheme(themeIndex)
         PiPManager.shared.contentVC.setDisplayMode(displayMode)
@@ -595,7 +661,7 @@ final class MainViewController: UIViewController {
         signalMeterRow.addArrangedSubview(btnRefreshMic)
         signalProgress.widthAnchor.constraint(equalToConstant: 80).isActive = true
 
-        [btnTheme, btnFilter, btnAutoSpeak, btnPause, btnCopyAll, btnClear].forEach {
+        [btnTheme, btnFilter, btnAutoSpeak, btnPipAction, btnPause, btnCopyAll, btnClear].forEach {
             controlStrip.addArrangedSubview($0)
         }
 
@@ -605,13 +671,20 @@ final class MainViewController: UIViewController {
         pipCustomizeRow.addArrangedSubview(pipSizeSegment)
         pipCustomizeRow.addArrangedSubview(opacityLabel)
         pipCustomizeRow.addArrangedSubview(opacitySlider)
-        pipSizeSegment.widthAnchor.constraint(equalToConstant: 140).isActive = true
+        pipSizeSegment.widthAnchor.constraint(equalToConstant: 176).isActive = true
+
+        [pipWidthLabel, pipWidthSlider, pipHeightLabel, pipHeightSlider].forEach {
+            pipCustomSizeRow.addArrangedSubview($0)
+        }
+        pipWidthLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pipHeightLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pipWidthSlider.widthAnchor.constraint(equalTo: pipHeightSlider.widthAnchor).isActive = true
 
         [wordTooltipLabel, btnSpeakWord, btnSaveWord, btnCloseTooltip].forEach {
             wordTooltipBar.addArrangedSubview($0)
         }
 
-        [audioModeSegment, signalMeterRow, broadcastRow, displayModeSegment, controlStrip, fontSliderRow, pipCustomizeRow, wordTooltipBar].forEach {
+        [audioModeSegment, signalMeterRow, broadcastRow, displayModeSegment, controlStrip, fontSliderRow, pipCustomizeRow, pipCustomSizeRow, wordTooltipBar].forEach {
             controlsStack.addArrangedSubview($0)
         }
 
@@ -639,12 +712,12 @@ final class MainViewController: UIViewController {
             headerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             headerStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
-            previewContainer.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 8),
+            previewContainer.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 6),
             previewContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             previewContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            previewContainer.heightAnchor.constraint(equalToConstant: 136),
+            previewContainer.heightAnchor.constraint(equalToConstant: 122),
 
-            controlsStack.topAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: 8),
+            controlsStack.topAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: 6),
             controlsStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             controlsStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
@@ -652,11 +725,12 @@ final class MainViewController: UIViewController {
             displayModeSegment.heightAnchor.constraint(equalToConstant: 28),
             controlStrip.heightAnchor.constraint(equalToConstant: 30),
             pipCustomizeRow.heightAnchor.constraint(equalToConstant: 28),
+            pipCustomSizeRow.heightAnchor.constraint(equalToConstant: 26),
 
-            transcriptScroll.topAnchor.constraint(equalTo: controlsStack.bottomAnchor, constant: 8),
+            transcriptScroll.topAnchor.constraint(equalTo: controlsStack.bottomAnchor, constant: 6),
             transcriptScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             transcriptScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            transcriptScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            transcriptScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 105),
 
             scrollToLatestButton.trailingAnchor.constraint(equalTo: transcriptScroll.trailingAnchor, constant: -10),
             scrollToLatestButton.bottomAnchor.constraint(equalTo: transcriptScroll.bottomAnchor, constant: -10),
@@ -700,6 +774,11 @@ final class MainViewController: UIViewController {
         }
         PiPManager.shared.onPiPPlayPauseToggled = { [weak self] playing in
             guard let self = self, self.isRunning else { return }
+            if self.isPipCenterVietnamesePtt {
+                self.togglePiPVietnamesePtt()
+                PiPManager.shared.setPlayingState(!self.isPttHandsFree, updateBannerPaused: false)
+                return
+            }
             self.isPaused = !playing
             SpeechManager.shared.setPaused(self.isPaused)
             PiPManager.shared.setPlayingState(playing)
@@ -722,11 +801,14 @@ final class MainViewController: UIViewController {
         displayModeSegment.addTarget(self, action: #selector(onDisplayModeChanged), for: .valueChanged)
         fontSlider.addTarget(self, action: #selector(onFontChanged), for: .valueChanged)
         pipSizeSegment.addTarget(self, action: #selector(onPipSizeChanged), for: .valueChanged)
+        pipWidthSlider.addTarget(self, action: #selector(onPipCustomSizeChanged), for: .valueChanged)
+        pipHeightSlider.addTarget(self, action: #selector(onPipCustomSizeChanged), for: .valueChanged)
         opacitySlider.addTarget(self, action: #selector(onOpacityChanged), for: .valueChanged)
 
         btnTheme.addTarget(self, action: #selector(onThemeTapped), for: .touchUpInside)
         btnFilter.addTarget(self, action: #selector(onFilterTapped), for: .touchUpInside)
         btnAutoSpeak.addTarget(self, action: #selector(onAutoSpeakTapped), for: .touchUpInside)
+        btnPipAction.addTarget(self, action: #selector(onPipActionToggleTapped), for: .touchUpInside)
         btnPause.addTarget(self, action: #selector(onPauseTapped), for: .touchUpInside)
         btnCopyAll.addTarget(self, action: #selector(onCopyAllTapped), for: .touchUpInside)
         btnClear.addTarget(self, action: #selector(onClearTapped), for: .touchUpInside)
@@ -787,6 +869,21 @@ final class MainViewController: UIViewController {
             guard let self = self, self.isPttHandsFree else { return }
             self.finishVietnamesePttCapture()
         }
+        SpeechManager.shared.onVietnamesePttError = { [weak self] errMsg in
+            guard let self = self else { return }
+            self.isPttHandsFree = false
+            self.pttButton.setTitle(SpeechManager.shared.sourceLanguage.pttButtonTitle, for: .normal)
+            self.pttButton.backgroundColor = HTTheme.elevated
+            self.pttBannerLabel.isHidden = false
+            self.pttBannerLabel.text = "⚠ \(errMsg)"
+            PiPManager.shared.contentVC.updateVietnamesePttState(
+                isListening: false,
+                spokenText: nil,
+                translatedTarget: "⚠ \(errMsg)",
+                phoneticGuide: "Chạm ⤢ góc PiP để nói nhanh hoặc bật Loa ngoài"
+            )
+            PiPManager.shared.setPlayingState(true, updateBannerPaused: false)
+        }
         SpeechManager.shared.onError = { [weak self] err in
             self?.pttBannerLabel.isHidden = false
             self?.pttBannerLabel.text = "⚠ \(err)"
@@ -829,11 +926,12 @@ final class MainViewController: UIViewController {
     private func updateRouteIndicator() {
         let route = SpeechManager.shared.currentOutputRouteDescription()
         let mode = SpeechManager.shared.inputMode
+        let pipHint = isPipCenterVietnamesePtt ? " • ▶NóiViệt" : ""
         let badge: String
         if mode == .broadcastInternal {
-            badge = SpeechManager.shared.isBroadcastRunning ? "📡 Nội bộ • 🎧 \(route)" : "📡 Chờ Truyền phát • 🎧 \(route)"
+            badge = (SpeechManager.shared.isBroadcastRunning ? "📡 Nội bộ • 🎧 \(route)" : "📡 Chờ Truyền phát • 🎧 \(route)") + pipHint
         } else {
-            badge = "🎤 \(mode.title) • 🎧 \(route)"
+            badge = "🎤 \(mode.title) • 🎧 \(route)" + pipHint
         }
         PiPManager.shared.contentVC.updateRouteBadge(badge)
     }
@@ -843,6 +941,8 @@ final class MainViewController: UIViewController {
         btnFilter.setTitleColor(isFilterFillers ? HTTheme.skyCyan : HTTheme.textMuted, for: .normal)
         btnAutoSpeak.setTitle(isAutoSpeakPtt ? "🔊 Mẫu" : "🔇 Mẫu", for: .normal)
         btnAutoSpeak.setTitleColor(isAutoSpeakPtt ? HTTheme.greenLive : HTTheme.textMuted, for: .normal)
+        btnPipAction.setTitle(isPipCenterVietnamesePtt ? "PiP:🎙Việt" : "PiP:⏸Dừng", for: .normal)
+        btnPipAction.setTitleColor(isPipCenterVietnamesePtt ? HTTheme.greenLive : HTTheme.amber, for: .normal)
         btnPause.setTitle(isPaused ? "▶" : "⏸", for: .normal)
         btnPause.setTitleColor(isPaused ? HTTheme.greenLive : .white, for: .normal)
     }
@@ -951,10 +1051,10 @@ final class MainViewController: UIViewController {
         Cho iPhone 14 Plus + Soundcore R50i NC khi mở HelloTalk:
 
         1️⃣ Kết nối Soundcore R50i NC → chọn 'Nội Bộ Bluetooth' → bấm 'CC Bật Live (PiP)' → '📡 Bật Truyền Phát'.
-        2️⃣ Khung PiP gọn sạch (ẩn nút tua ↺15/↻15, chỉ giữ ▶/⏸). Để nói Việt→Anh ngay khi đang ở màn hình HelloTalk:
-           • Cách 1 (1 chạm nổi trên màn hình): Bật 'AssistiveTouch' (Nút Home ảo) trong Cài đặt Trợ năng → gán 1 chạm = Phím tắt 'Nói Việt Live'!
-           • Cách 2 (Không cần nút): Cài 'Chạm mặt sau 2 lần (Back Tap)' = 'Nói Việt Live'.
-           • Cách 3: Chạm biểu tượng ⤢ ở góc trên PiP để bật app 1 giây và giữ nút '🎙 Việt→Anh'.
+        2️⃣ Nói Việt → Anh + xem Cách phát âm NGAY TRONG KHUNG PIP (không cần rời HelloTalk!):
+           • Bấm nút giữa ▶ trên khung PiP (khi bật chip 'PiP:🎙Việt') → nói Tiếng Việt → ngừng 1.8s (hoặc bấm ▶ lần nữa) → PiP tự dịch & hiện dòng 🗣 Đọc tiếng Việt!
+           • Hoặc dùng Nút Home ảo 'AssistiveTouch' / 'Chạm mặt sau 2 lần' gán Phím tắt 'Nói Việt Live'.
+           • Có thể chụm/phóng 2 ngón trực tiếp trên khung PiP hoặc kéo 2 thanh Rộng/Cao để chỉnh khung PiP tùy ý.
         """
         let alert = UIAlertController(title: "🎧 Hướng dẫn Bluetooth & Nói Việt nhanh", message: msg, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Đã hiểu", style: .default))
@@ -981,6 +1081,17 @@ final class MainViewController: UIViewController {
         pttBannerLabel.text = isAutoSpeakPtt
             ? "🔊 Đã BẬT tự đọc mẫu tiếng nước ngoài vào tai nghe khi nói Việt→Anh"
             : "🔇 Đã TẮT tự đọc mẫu (chỉ hiện chữ & phiên âm)"
+    }
+
+    @objc private func onPipActionToggleTapped() {
+        isPipCenterVietnamesePtt.toggle()
+        UserDefaults.standard.set(isPipCenterVietnamesePtt, forKey: "pip_center_vi_ptt")
+        refreshControlStripUI()
+        updateRouteIndicator()
+        pttBannerLabel.isHidden = false
+        pttBannerLabel.text = isPipCenterVietnamesePtt
+            ? "🎙 Bấm nút giữa ▶ trên PiP = Nói Việt→Anh + Hiện phát âm (không cần rời HelloTalk!)"
+            : "⏸ Bấm nút giữa ▶ trên PiP = Tạm dừng / Tiếp tục phụ đề"
     }
 
     @objc private func onPauseTapped() {
@@ -1274,7 +1385,35 @@ final class MainViewController: UIViewController {
     @objc private func onPipSizeChanged() {
         pipSizePreset = pipSizeSegment.selectedSegmentIndex
         UserDefaults.standard.set(pipSizePreset, forKey: "pip_size_preset")
-        PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
+        if pipSizePreset == 3 {
+            let custom = PiPCaptionContentViewController.clampCustomSize(CGSize(width: pipCustomWidth, height: pipCustomHeight))
+            PiPManager.shared.contentVC.applyCustomSize(custom)
+        } else {
+            let presetSize = PiPCaptionContentViewController.sizeForPreset(pipSizePreset)
+            pipCustomWidth = presetSize.width
+            pipCustomHeight = presetSize.height
+            pipWidthSlider.value = Float(pipCustomWidth)
+            pipHeightSlider.value = Float(pipCustomHeight)
+            pipWidthLabel.text = "Rộng:\(Int(pipCustomWidth))"
+            pipHeightLabel.text = "Cao:\(Int(pipCustomHeight))"
+            PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
+        }
+    }
+
+    @objc private func onPipCustomSizeChanged() {
+        let raw = CGSize(width: CGFloat(pipWidthSlider.value), height: CGFloat(pipHeightSlider.value))
+        let clamped = PiPCaptionContentViewController.clampCustomSize(raw)
+        pipCustomWidth = clamped.width
+        pipCustomHeight = clamped.height
+        pipWidthLabel.text = "Rộng:\(Int(pipCustomWidth))"
+        pipHeightLabel.text = "Cao:\(Int(pipCustomHeight))"
+        pipSizePreset = 3
+        pipSizeSegment.selectedSegmentIndex = 3
+        let ud = UserDefaults.standard
+        ud.set(3, forKey: "pip_size_preset")
+        ud.set(Double(pipCustomWidth), forKey: "pip_custom_w")
+        ud.set(Double(pipCustomHeight), forKey: "pip_custom_h")
+        PiPManager.shared.contentVC.applyCustomSize(clamped)
     }
 
     @objc private func onOpacityChanged() {
@@ -1396,6 +1535,7 @@ final class MainViewController: UIViewController {
         pttButton.backgroundColor = HTTheme.elevated
 
         let viSpoken = SpeechManager.shared.finishVietnamesePtt()
+        PiPManager.shared.setPlayingState(true, updateBannerPaused: false)
         guard !viSpoken.isEmpty else {
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: false, spokenText: nil, translatedTarget: nil)
             return

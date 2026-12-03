@@ -133,6 +133,7 @@ final class SpeechManager: NSObject {
     var onSpeakerTurnPause: (() -> Void)?
     var onVietnamesePttPartial: ((String) -> Void)?
     var onVietnamesePttAutoFinish: (() -> Void)?
+    var onVietnamesePttError: ((String) -> Void)?
     var onBroadcastStateChanged: ((Bool) -> Void)?
     var onBroadcastDiagnostic: ((String) -> Void)?
     var onRouteChanged: ((String) -> Void)?
@@ -355,8 +356,30 @@ final class SpeechManager: NSObject {
         isVietnamesePttActive = true
         if inputMode == .broadcastInternal {
             stopBroadcastReceivers()
-            try? configureAudioSession(forVietnamesePtt: true)
-            try? startAudioEngineCapture()
+            do {
+                try configureAudioSession(forVietnamesePtt: true)
+                try startAudioEngineCapture()
+            } catch {
+                isVietnamesePttActive = false
+                try? configureAudioSession(forVietnamesePtt: false)
+                startBroadcastReceivers()
+                beginRecognitionTask(forVietnamese: false)
+                DispatchQueue.main.async { [weak self] in
+                    self?.onVietnamesePttError?("iOS chặn thu Mic khi đang ở nền (\(error.localizedDescription))")
+                }
+                return
+            }
+        } else if !audioEngine.isRunning {
+            do {
+                try configureAudioSession(forVietnamesePtt: true)
+                try startAudioEngineCapture()
+            } catch {
+                isVietnamesePttActive = false
+                DispatchQueue.main.async { [weak self] in
+                    self?.onVietnamesePttError?("Không mở được Mic: \(error.localizedDescription)")
+                }
+                return
+            }
         }
         beginRecognitionTask(forVietnamese: true)
         if autoFinishOnSilence {

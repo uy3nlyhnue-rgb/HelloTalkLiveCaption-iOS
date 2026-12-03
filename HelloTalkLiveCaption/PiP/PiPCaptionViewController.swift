@@ -70,9 +70,20 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var currentThemeIndex = 0
     private(set) var currentOpacity: CGFloat = 0.78
     private(set) var currentSizePreset = 1
+    private(set) var customLogicalSize: CGSize = CGSize(width: 440, height: 192)
     private(set) var currentFontSizePt: CGFloat = 17
+    private var pttBannerAutoHideWorkItem: DispatchWorkItem?
 
     var onStateUpdated: (() -> Void)?
+
+    static let minCustomWidth: CGFloat = 280
+    static let maxCustomWidth: CGFloat = 560
+    static let minCustomHeight: CGFloat = 100
+    static let maxCustomHeight: CGFloat = 420
+
+    var activeLogicalSize: CGSize {
+        currentSizePreset == 3 ? customLogicalSize : Self.sizeForPreset(currentSizePreset)
+    }
 
     static func sizeForPreset(_ preset: Int) -> CGSize {
         switch preset {
@@ -82,13 +93,21 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
+    static func clampCustomSize(_ size: CGSize) -> CGSize {
+        let clampedW = min(max(size.width, minCustomWidth), maxCustomWidth)
+        let clampedH = min(max(size.height, minCustomHeight), maxCustomHeight)
+        let evenW = CGFloat((Int(round(clampedW)) / 2) * 2)
+        let evenH = CGFloat((Int(round(clampedH)) / 2) * 2)
+        return CGSize(width: max(minCustomWidth, evenW), height: max(minCustomHeight, evenH))
+    }
+
     static func clampOpacity(_ opacity: CGFloat) -> CGFloat {
         min(max(opacity, 0.0), 1.0)
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        preferredContentSize = Self.sizeForPreset(currentSizePreset)
+        preferredContentSize = activeLogicalSize
         view.backgroundColor = .clear
     }
 
@@ -107,10 +126,24 @@ final class PiPCaptionContentViewController: UIViewController {
     }
 
     func applySizePreset(_ preset: Int) {
-        currentSizePreset = min(max(preset, 0), 2)
+        currentSizePreset = min(max(preset, 0), 3)
+        if currentSizePreset != 3 {
+            customLogicalSize = Self.sizeForPreset(currentSizePreset)
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            self.preferredContentSize = Self.sizeForPreset(self.currentSizePreset)
+            self.preferredContentSize = self.activeLogicalSize
+            self.onStateUpdated?()
+        }
+    }
+
+    func applyCustomSize(_ size: CGSize) {
+        let clamped = Self.clampCustomSize(size)
+        currentSizePreset = 3
+        customLogicalSize = clamped
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.preferredContentSize = clamped
             self.onStateUpdated?()
         }
     }
@@ -188,14 +221,25 @@ final class PiPCaptionContentViewController: UIViewController {
     func updateVietnamesePttState(isListening: Bool, spokenText: String?, translatedTarget: String?, phoneticGuide: String? = nil) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            self.pttBannerAutoHideWorkItem?.cancel()
+            self.pttBannerAutoHideWorkItem = nil
             self.isPttActiveBanner = isListening
             if isListening {
-                let preview = (spokenText?.isEmpty == false) ? "\"\(spokenText!)\"" : "Đang nghe tiếng Việt (ngừng 1.8s tự dịch)..."
+                let preview = (spokenText?.isEmpty == false) ? "\"\(spokenText!)\"" : "Đang nghe tiếng Việt (ngừng 1.8s hoặc chạm ▶ để dịch)..."
                 self.pttStatusText = "🔴 NÓI VIỆT: \(preview)"
                 self.pttPhoneticText = ""
             } else if let target = translatedTarget, !target.isEmpty {
-                self.pttStatusText = "💬 ĐỌC: \(target)"
+                let isErr = target.hasPrefix("⚠")
+                self.pttStatusText = isErr ? target : "💬 ĐỌC: \(target)"
                 self.pttPhoneticText = phoneticGuide?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let hideItem = DispatchWorkItem { [weak self] in
+                    guard let self = self, !self.isPttActiveBanner else { return }
+                    self.pttStatusText = ""
+                    self.pttPhoneticText = ""
+                    self.onStateUpdated?()
+                }
+                self.pttBannerAutoHideWorkItem = hideItem
+                DispatchQueue.main.asyncAfter(deadline: .now() + 22.0, execute: hideItem)
             } else {
                 self.pttStatusText = ""
                 self.pttPhoneticText = ""
@@ -207,6 +251,8 @@ final class PiPCaptionContentViewController: UIViewController {
     func resetDisplay() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            self.pttBannerAutoHideWorkItem?.cancel()
+            self.pttBannerAutoHideWorkItem = nil
             self.committedHistory.removeAll()
             self.activeEnText = "Đang lắng nghe..."
             self.activeViText = "Bản dịch tiếng Việt sẽ hiện ở đây"
@@ -240,7 +286,7 @@ final class PiPCaptionContentViewController: UIViewController {
 
     /// Renders in-app preview image matching the PiP frame identically.
     func renderPreviewImage() -> UIImage? {
-        let logical = Self.sizeForPreset(currentSizePreset)
+        let logical = activeLogicalSize
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2.0
         format.opaque = false
@@ -251,7 +297,7 @@ final class PiPCaptionContentViewController: UIViewController {
 
     /// Renders HelloTalk-styled translucent CC card into an IOSurface-backed BGRA CVPixelBuffer.
     func renderPixelBuffer() -> CVPixelBuffer? {
-        let logical = Self.sizeForPreset(currentSizePreset)
+        let logical = activeLogicalSize
         let width = Int(logical.width * 2)
         let height = Int(logical.height * 2)
 
@@ -364,40 +410,57 @@ final class PiPCaptionContentViewController: UIViewController {
         ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: contentW - 28, height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         curY += 20
 
-        // 2. Active Vietnamese PTT Banner (clean 1-line listening OR 2-line ĐỌC + Phiên âm)
+        // 2. Active Vietnamese PTT Banner (multi-line ĐỌC + Phiên âm tiếng Việt, không bị cắt chữ)
         if !pttStatusText.isEmpty {
+            let innerW = max(120, contentW - 16)
+            let targetAttr = NSAttributedString(
+                string: pttStatusText,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 12, weight: .bold),
+                    .foregroundColor: UIColor.white
+                ]
+            )
+            let maxTargetH: CGFloat = logical.height <= 130 ? 28 : 44
+            let targetH = min(maxTargetH, ceil(targetAttr.boundingRect(with: CGSize(width: innerW, height: maxTargetH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height) + 1)
+
+            var phoneticAttr: NSAttributedString?
+            var phoneticH: CGFloat = 0
             let hasPhonetic = !pttPhoneticText.isEmpty && !isPttActiveBanner
-            let bannerH: CGFloat = hasPhonetic ? 38 : 23
-            let bannerBg = isPttActiveBanner
+            if hasPhonetic {
+                let pAttr = NSAttributedString(
+                    string: "🗣 Đọc: \(pttPhoneticText)",
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 11, weight: .semibold),
+                        .foregroundColor: UIColor(red: 254/255, green: 240/255, blue: 138/255, alpha: 1.0)
+                    ]
+                )
+                let maxPhonH: CGFloat = logical.height <= 130 ? 22 : 36
+                phoneticH = min(maxPhonH, ceil(pAttr.boundingRect(with: CGSize(width: innerW, height: maxPhonH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil).height) + 1)
+                phoneticAttr = pAttr
+            }
+
+            let bannerPadY: CGFloat = 4
+            let interGap: CGFloat = phoneticH > 0 ? 2 : 0
+            let bannerH = bannerPadY + targetH + interGap + phoneticH + bannerPadY
+            let isErr = pttStatusText.hasPrefix("⚠")
+            let bannerBg = (isPttActiveBanner || isErr)
                 ? UIColor(red: 220/255, green: 38/255, blue: 38/255, alpha: 0.95)
                 : UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.94)
             let bannerRect = CGRect(x: padX, y: curY, width: contentW, height: bannerH)
             bannerBg.setFill()
             UIBezierPath(roundedRect: bannerRect, cornerRadius: 6).fill()
 
-            NSAttributedString(
-                string: pttStatusText,
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 11.5, weight: .bold),
-                    .foregroundColor: UIColor.white
-                ]
-            ).draw(with: CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + 3, width: bannerRect.width - 16, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            targetAttr.draw(with: CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + bannerPadY, width: innerW, height: targetH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
 
-            if hasPhonetic {
-                NSAttributedString(
-                    string: "🗣 Đọc: \(pttPhoneticText)",
-                    attributes: [
-                        .font: UIFont.systemFont(ofSize: 10.5, weight: .semibold),
-                        .foregroundColor: UIColor(red: 254/255, green: 240/255, blue: 138/255, alpha: 1.0)
-                    ]
-                ).draw(with: CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + 19, width: bannerRect.width - 16, height: 16), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            if let pAttr = phoneticAttr, phoneticH > 0 {
+                pAttr.draw(with: CGRect(x: bannerRect.minX + 8, y: bannerRect.minY + bannerPadY + targetH + interGap, width: innerW, height: phoneticH), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
             }
-            curY += bannerH + 5
+            curY += bannerH + 4
         }
 
         // Full remaining bottom area (NO YouTube legend bar at bottom!)
         let bodyTop = curY
-        let bodyBottom = logical.height - 8
+        let bodyBottom = logical.height - 6
         let totalAvailH = max(40, bodyBottom - bodyTop)
 
         let maxActiveOrigH = (displayMode == .bilingual) ? (totalAvailH * 0.40) : (totalAvailH * 0.68)
@@ -565,9 +628,11 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
         pipController?.delegate = self
     }
 
-    func setPlayingState(_ playing: Bool) {
+    func setPlayingState(_ playing: Bool, updateBannerPaused: Bool = true) {
         isPiPPlayingState = playing
-        contentVC.setPausedState(!playing)
+        if updateBannerPaused {
+            contentVC.setPausedState(!playing)
+        }
         pipController?.invalidatePlaybackState()
     }
 

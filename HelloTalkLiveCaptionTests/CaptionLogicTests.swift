@@ -61,13 +61,23 @@ final class CaptionLogicTests: XCTestCase {
         let large = PiPCaptionContentViewController.sizeForPreset(2)
 
         XCTAssertTrue(small.height < medium.height && medium.height < large.height)
+        XCTAssertEqual(PiPCaptionContentViewController.clampCustomSize(CGSize(width: 100, height: 40)), CGSize(width: 280, height: 100))
+        XCTAssertEqual(PiPCaptionContentViewController.clampCustomSize(CGSize(width: 900, height: 800)), CGSize(width: 560, height: 420))
+        XCTAssertEqual(PiPCaptionContentViewController.clampCustomSize(CGSize(width: 521, height: 311)), CGSize(width: 520, height: 310))
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(-0.2), 0.00, accuracy: 0.001)
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.05), 0.05, accuracy: 0.001)
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(1.50), 1.00, accuracy: 0.001)
         XCTAssertEqual(PiPCaptionContentViewController.clampOpacity(0.65), 0.65, accuracy: 0.001)
 
-        // Verify HelloTalk CC display modes & SampleBuffer bitmap frame rendering (including 0% transparency & 4-turn Large stack)
+        // Verify HelloTalk CC display modes & SampleBuffer bitmap frame rendering (including custom dimensions & 0% transparency)
         let vc = PiPCaptionContentViewController()
+        vc.applyCustomSize(CGSize(width: 520, height: 310))
+        if let customPb = vc.renderPixelBuffer() {
+            XCTAssertEqual(CVPixelBufferGetWidth(customPb), 1040)
+            XCTAssertEqual(CVPixelBufferGetHeight(customPb), 620)
+        } else {
+            XCTFail("Expected custom PixelBuffer for 520x310")
+        }
         vc.applySizePreset(2)
         vc.applyOpacity(0.0)
         for i in 1...4 {
@@ -142,7 +152,7 @@ final class CaptionLogicTests: XCTestCase {
         )
         vc.updateVietnamesePttState(isListening: true, spokenText: "Tôi đang ở Hà Nội", translatedTarget: nil)
 
-        for preset in 0...2 {
+        for preset in 0...3 {
             vc.applySizePreset(preset)
             for mode in CaptionDisplayMode.allCases {
                 vc.setDisplayMode(mode)
