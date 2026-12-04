@@ -444,7 +444,12 @@ final class CaptionLogicTests: XCTestCase {
             "pờ-rơ-năn-xi-ây-shần con-vơ-xây-shần"
         )
 
-        // Verify medium preset (440x192) fills bottom space efficiently with prior turn rendered cleanly
+        // Verify medium preset (440x192) fills bottom space efficiently once lookup banner is dismissed
+        let clearExp = expectation(description: "Clear lookup banner")
+        vc.updateWordLookupState(word: nil, phonetic: nil, meaning: nil)
+        DispatchQueue.main.async { clearExp.fulfill() }
+        wait(for: [clearExp], timeout: 1.0)
+
         let fillExp = expectation(description: "Fill PiP space")
         vc.pushCommittedSentence(
             english: "First turn fills bottom nicely",
