@@ -1052,7 +1052,8 @@ final class MainViewController: UIViewController {
         segmenter.onActiveClauseChanged = { [weak self] activeEn in
             guard let self = self else { return }
             self.currentActiveEn = activeEn
-            PiPManager.shared.contentVC.updateActiveCaption(english: activeEn, vietnamese: self.currentActiveVi)
+            let pendingVi = self.currentActiveVi.isEmpty ? "Đang dịch..." : self.currentActiveVi
+            PiPManager.shared.contentVC.updateActiveCaption(english: activeEn, vietnamese: pendingVi)
 
             if self.displayMode != .originalOnly {
                 TranslationManager.shared.translatePartialDebounced(text: activeEn) { [weak self] vi in

@@ -324,4 +324,65 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertFalse(vc.isTranscriptAutoScrollPaused)
         XCTAssertFalse(vc.isScrollToLatestVisible)
     }
+
+    func testPiPLowerRowsRemainFixedWhenNewPartialGrowsOrShrinks() {
+        let vc = PiPCaptionContentViewController()
+        vc.applySizePreset(2) // Lớn (460x248) so both active slots and prior rows are visible
+        vc.applyFontSize(17)
+        vc.setDisplayMode(.bilingual)
+
+        let expCommitted = expectation(description: "Committed turns queued")
+        vc.pushCommittedSentence(
+            english: "Earlier sentence one for testing prior slot stability.",
+            vietnamese: "Câu cũ thứ nhất để kiểm tra dòng dưới đứng yên.",
+            previousEn: nil,
+            previousVi: nil
+        )
+        vc.pushCommittedSentence(
+            english: "Earlier sentence two right before the active partial.",
+            vietnamese: "Câu cũ thứ hai ngay phía trên các lượt trước.",
+            previousEn: "Earlier sentence one for testing prior slot stability.",
+            previousVi: "Câu cũ thứ nhất để kiểm tra dòng dưới đứng yên."
+        )
+        DispatchQueue.main.async { expCommitted.fulfill() }
+        wait(for: [expCommitted], timeout: 1.0)
+
+        let scenarios: [(String, String)] = [
+            ("Hi", "Đang dịch..."),
+            ("How are you doing today my friend?", "Hôm nay bạn có khỏe không?"),
+            ("Practice English pronunciation and natural conversation every single day together in this voice room.", "Luyện phát âm tiếng Anh và giao tiếp tự nhiên mỗi ngày cùng nhau trong phòng thoại này nhé."),
+            ("One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty", "Một hai ba bốn năm sáu bảy tám chín mười mười một mười hai mười ba mười bốn mười lăm mười sáu mười bảy mười tám mười chín hai mươi")
+        ]
+
+        var baselineViY: CGFloat?
+        var baselineDividerY: CGFloat?
+        var baselinePriorStartY: CGFloat?
+        var baselineFirstPriorY: CGFloat?
+
+        for (idx, pair) in scenarios.enumerated() {
+            let exp = expectation(description: "Scenario \(idx)")
+            vc.updateActiveCaption(english: pair.0, vietnamese: pair.1)
+            DispatchQueue.main.async { exp.fulfill() }
+            wait(for: [exp], timeout: 1.0)
+
+            let snap = vc.layoutSnapshot()
+            XCTAssertFalse(snap.priorBlockRects.isEmpty, "Expected prior history rows visible at preset 2")
+            XCTAssertNotNil(vc.renderPixelBuffer())
+
+            if let bViY = baselineViY,
+               let bDivY = baselineDividerY,
+               let bPriorStartY = baselinePriorStartY,
+               let bFirstPriorY = baselineFirstPriorY {
+                XCTAssertEqual(snap.viSlotRect.minY, bViY, accuracy: 0.01)
+                XCTAssertEqual(snap.dividerY, bDivY, accuracy: 0.01)
+                XCTAssertEqual(snap.priorStartY, bPriorStartY, accuracy: 0.01)
+                XCTAssertEqual(snap.priorBlockRects[0].minY, bFirstPriorY, accuracy: 0.01)
+            } else {
+                baselineViY = snap.viSlotRect.minY
+                baselineDividerY = snap.dividerY
+                baselinePriorStartY = snap.priorStartY
+                baselineFirstPriorY = snap.priorBlockRects[0].minY
+            }
+        }
+    }
 }
