@@ -2,6 +2,7 @@ import UIKit
 import AVKit
 import CoreMedia
 import CoreVideo
+import NaturalLanguage
 
 enum CaptionDisplayMode: Int, CaseIterable {
     case bilingual = 0
@@ -82,6 +83,13 @@ final class PiPCaptionContentViewController: UIViewController {
         var vi: String
     }
 
+    private struct DrawnTextHitTarget {
+        let text: String
+        let rect: CGRect
+        let font: UIFont
+        let paragraphStyle: NSParagraphStyle
+    }
+
     private(set) var routeBadgeText = "🎧 Sẵn sàng"
     private(set) var sourceBadgeText = "🇺🇸 EN"
     private var committedHistory: [CaptionEntry] = []
@@ -91,6 +99,9 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var pttStatusText = ""
     private(set) var pttPhoneticText = ""
     private(set) var isPttActiveBanner = false
+    private(set) var lookupWordText = ""
+    private(set) var lookupPhoneticText = ""
+    private(set) var lookupMeaningText = ""
 
     private(set) var displayMode: CaptionDisplayMode = .bilingual
     var isTranslateVisible: Bool { displayMode != .originalOnly }
@@ -101,6 +112,8 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var customLogicalSize: CGSize = CGSize(width: 440, height: 192)
     private(set) var currentFontSizePt: CGFloat = 17
     private var pttBannerAutoHideWorkItem: DispatchWorkItem?
+    private var lookupBannerAutoHideWorkItem: DispatchWorkItem?
+    private var drawnOriginalTargets: [DrawnTextHitTarget] = []
 
     var onStateUpdated: (() -> Void)?
 
@@ -349,11 +362,110 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
+    func updateWordLookupState(word: String?, phonetic: String?, meaning: String?) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.lookupBannerAutoHideWorkItem?.cancel()
+            self.lookupBannerAutoHideWorkItem = nil
+
+            let cleanWord = word?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !cleanWord.isEmpty else {
+                self.lookupWordText = ""
+                self.lookupPhoneticText = ""
+                self.lookupMeaningText = ""
+                self.onStateUpdated?()
+                return
+            }
+
+            self.lookupWordText = cleanWord
+            self.lookupPhoneticText = phonetic?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.lookupMeaningText = meaning?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            let hideItem = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                self.lookupWordText = ""
+                self.lookupPhoneticText = ""
+                self.lookupMeaningText = ""
+                self.onStateUpdated?()
+            }
+            self.lookupBannerAutoHideWorkItem = hideItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12.0, execute: hideItem)
+            self.onStateUpdated?()
+        }
+    }
+
+    func wordAtPreviewPoint(_ pointInView: CGPoint, viewSize: CGSize) -> String? {
+        let logical = activeLogicalSize
+        guard viewSize.width > 0, viewSize.height > 0, logical.width > 0, logical.height > 0 else { return nil }
+        let scale = min(viewSize.width / logical.width, viewSize.height / logical.height)
+        guard scale > 0 else { return nil }
+        let drawnW = logical.width * scale
+        let drawnH = logical.height * scale
+        let originX = (viewSize.width - drawnW) * 0.5
+        let originY = (viewSize.height - drawnH) * 0.5
+        let pt = CGPoint(x: (pointInView.x - originX) / scale, y: (pointInView.y - originY) / scale)
+        guard pt.x >= 0, pt.y >= 0, pt.x <= logical.width, pt.y <= logical.height else { return nil }
+
+        guard let target = drawnOriginalTargets.first(where: { $0.rect.insetBy(dx: -6, dy: -6).contains(pt) }) else {
+            return nil
+        }
+
+        let localPt = CGPoint(
+            x: min(max(0, pt.x - target.rect.minX), max(1, target.rect.width - 1)),
+            y: min(max(0, pt.y - target.rect.minY), max(1, target.rect.height - 1))
+        )
+
+        let storage = NSTextStorage(
+            string: target.text,
+            attributes: [.font: target.font, .paragraphStyle: target.paragraphStyle]
+        )
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: target.rect.size)
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+
+        var fraction: CGFloat = 0
+        let charIndex = manager.characterIndex(for: localPt, in: container, fractionOfDistanceBetweenInsertionPoints: &fraction)
+        return Self.extractWord(atUtf16Index: charIndex, in: target.text)
+    }
+
+    static func extractWord(atUtf16Index charIndex: Int, in text: String) -> String? {
+        let nsStr = text as NSString
+        guard nsStr.length > 0 else { return nil }
+        let safeIdx = min(max(0, charIndex), nsStr.length - 1)
+        let utf16Offset = text.utf16.index(text.utf16.startIndex, offsetBy: safeIdx)
+        if let strIdx = String.Index(utf16Offset, within: text) {
+            let tokenizer = NLTokenizer(unit: .word)
+            tokenizer.string = text
+            let range = tokenizer.tokenRange(at: strIdx)
+            let token = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !token.isEmpty {
+                return token
+            }
+        }
+        var start = safeIdx
+        var end = safeIdx
+        while start > 0 {
+            if let sc = UnicodeScalar(nsStr.character(at: start - 1)), CharacterSet.whitespacesAndNewlines.contains(sc) { break }
+            start -= 1
+        }
+        while end < nsStr.length {
+            if let sc = UnicodeScalar(nsStr.character(at: end)), CharacterSet.whitespacesAndNewlines.contains(sc) { break }
+            end += 1
+        }
+        let word = nsStr.substring(with: NSRange(location: start, length: max(0, end - start))).trimmingCharacters(in: .whitespacesAndNewlines)
+        return word.isEmpty ? nil : word
+    }
+
     func resetDisplay() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.pttBannerAutoHideWorkItem?.cancel()
             self.pttBannerAutoHideWorkItem = nil
+            self.lookupBannerAutoHideWorkItem?.cancel()
+            self.lookupBannerAutoHideWorkItem = nil
             self.committedHistory.removeAll()
             self.activeEnText = "Đang lắng nghe..."
             self.activeViText = "Bản dịch tiếng Việt sẽ hiện ở đây"
@@ -361,6 +473,9 @@ final class PiPCaptionContentViewController: UIViewController {
             self.pttStatusText = ""
             self.pttPhoneticText = ""
             self.isPttActiveBanner = false
+            self.lookupWordText = ""
+            self.lookupPhoneticText = ""
+            self.lookupMeaningText = ""
             self.onStateUpdated?()
         }
     }
@@ -432,6 +547,123 @@ final class PiPCaptionContentViewController: UIViewController {
         return "… " + String(chars[best...])
     }
 
+    private struct TopBannerContent {
+        let titleAttr: NSAttributedString
+        let titleH: CGFloat
+        let titleTruncated: Bool
+        let subAttr: NSAttributedString?
+        let subH: CGFloat
+        let subTruncated: Bool
+        let bgColor: UIColor
+        let borderColor: UIColor?
+        let bannerH: CGFloat
+        let innerW: CGFloat
+        let bannerPadX: CGFloat
+        let bannerPadY: CGFloat
+        let interGap: CGFloat
+    }
+
+    private func computeTopBannerContent(contentW: CGFloat, logicalHeight: CGFloat, bannerStyle: NSParagraphStyle) -> TopBannerContent? {
+        let bannerPadX: CGFloat = 10
+        let bannerPadY: CGFloat = 5
+        let innerW = max(100, contentW - bannerPadX * 2)
+
+        if !pttStatusText.isEmpty {
+            let titleAttr = NSAttributedString(
+                string: Self.normalizeWrappableText(pttStatusText),
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 12, weight: .bold),
+                    .foregroundColor: UIColor.white,
+                    .paragraphStyle: bannerStyle
+                ]
+            )
+            let maxTargetH: CGFloat = logicalHeight <= 130 ? 30 : 48
+            let natTargetH = ceil(titleAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+            let titleH = min(maxTargetH, natTargetH)
+
+            var subAttr: NSAttributedString?
+            var subH: CGFloat = 0
+            var subTruncated = false
+            if !pttPhoneticText.isEmpty && !isPttActiveBanner {
+                let pAttr = NSAttributedString(
+                    string: Self.normalizeWrappableText("🗣 Đọc: \(pttPhoneticText)"),
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 11, weight: .semibold),
+                        .foregroundColor: UIColor(red: 254/255, green: 240/255, blue: 138/255, alpha: 1.0),
+                        .paragraphStyle: bannerStyle
+                    ]
+                )
+                let maxPhonH: CGFloat = logicalHeight <= 130 ? 24 : 40
+                let natPhonH = ceil(pAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+                subH = min(maxPhonH, natPhonH)
+                subTruncated = natPhonH > maxPhonH
+                subAttr = pAttr
+            }
+
+            let interGap: CGFloat = subH > 0 ? 3 : 0
+            let bannerH = bannerPadY + titleH + interGap + subH + bannerPadY
+            let isErr = pttStatusText.hasPrefix("⚠")
+            let bg = (isPttActiveBanner || isErr)
+                ? UIColor(red: 220/255, green: 38/255, blue: 38/255, alpha: 0.95)
+                : UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.94)
+            return TopBannerContent(
+                titleAttr: titleAttr, titleH: titleH, titleTruncated: natTargetH > maxTargetH,
+                subAttr: subAttr, subH: subH, subTruncated: subTruncated,
+                bgColor: bg, borderColor: nil,
+                bannerH: bannerH, innerW: innerW, bannerPadX: bannerPadX, bannerPadY: bannerPadY, interGap: interGap
+            )
+        }
+
+        if !lookupWordText.isEmpty {
+            let head = lookupPhoneticText.isEmpty
+                ? "📖 \(lookupWordText)"
+                : "📖 \(lookupWordText) • 🗣 \(lookupPhoneticText)"
+            let titleAttr = NSAttributedString(
+                string: Self.normalizeWrappableText(head),
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 12, weight: .bold),
+                    .foregroundColor: UIColor.white,
+                    .paragraphStyle: bannerStyle
+                ]
+            )
+            let maxHeadH: CGFloat = logicalHeight <= 130 ? 22 : 34
+            let natHeadH = ceil(titleAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+            let titleH = min(maxHeadH, natHeadH)
+
+            var subAttr: NSAttributedString?
+            var subH: CGFloat = 0
+            var subTruncated = false
+            if !lookupMeaningText.isEmpty {
+                let mAttr = NSAttributedString(
+                    string: Self.normalizeWrappableText("🇻🇳 \(lookupMeaningText)"),
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 11.5, weight: .semibold),
+                        .foregroundColor: UIColor(red: 186/255, green: 230/255, blue: 253/255, alpha: 1.0),
+                        .paragraphStyle: bannerStyle
+                    ]
+                )
+                let maxMeaningH: CGFloat = logicalHeight <= 130 ? 22 : 36
+                let natMeaningH = ceil(mAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+                subH = min(maxMeaningH, natMeaningH)
+                subTruncated = natMeaningH > maxMeaningH
+                subAttr = mAttr
+            }
+
+            let interGap: CGFloat = subH > 0 ? 2 : 0
+            let bannerH = bannerPadY + titleH + interGap + subH + bannerPadY
+            let bg = UIColor(red: 14/255, green: 116/255, blue: 144/255, alpha: 0.95)
+            let border = UIColor(red: 56/255, green: 189/255, blue: 248/255, alpha: 0.75)
+            return TopBannerContent(
+                titleAttr: titleAttr, titleH: titleH, titleTruncated: natHeadH > maxHeadH,
+                subAttr: subAttr, subH: subH, subTruncated: subTruncated,
+                bgColor: bg, borderColor: border,
+                bannerH: bannerH, innerW: innerW, bannerPadX: bannerPadX, bannerPadY: bannerPadY, interGap: interGap
+            )
+        }
+
+        return nil
+    }
+
     /// Computes fixed, non-jumping PiP geometry where lower history rows remain anchored
     /// at the exact same Y coordinate regardless of live partial length or async translation state.
     func layoutSnapshot(for logical: CGSize? = nil) -> PiPCaptionLayoutSnapshot {
@@ -443,31 +675,8 @@ final class PiPCaptionContentViewController: UIViewController {
         let bannerParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
 
         var curY = insets.top + 20
-        if !pttStatusText.isEmpty {
-            let bannerPadX: CGFloat = 10
-            let bannerPadY: CGFloat = 5
-            let innerW = max(100, contentW - bannerPadX * 2)
-            let targetAttr = NSAttributedString(
-                string: Self.normalizeWrappableText(pttStatusText),
-                attributes: [.font: UIFont.systemFont(ofSize: 12, weight: .bold), .paragraphStyle: bannerParagraphStyle]
-            )
-            let maxTargetH: CGFloat = size.height <= 130 ? 30 : 48
-            let natTargetH = ceil(targetAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
-            let targetH = min(maxTargetH, natTargetH)
-
-            var phoneticH: CGFloat = 0
-            if !pttPhoneticText.isEmpty && !isPttActiveBanner {
-                let pAttr = NSAttributedString(
-                    string: Self.normalizeWrappableText("🗣 Đọc: \(pttPhoneticText)"),
-                    attributes: [.font: UIFont.systemFont(ofSize: 11, weight: .semibold), .paragraphStyle: bannerParagraphStyle]
-                )
-                let maxPhonH: CGFloat = size.height <= 130 ? 24 : 40
-                let natPhonH = ceil(pAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
-                phoneticH = min(maxPhonH, natPhonH)
-            }
-            let interGap: CGFloat = phoneticH > 0 ? 3 : 0
-            let bannerH = bannerPadY + targetH + interGap + phoneticH + bannerPadY
-            curY += bannerH + 6
+        if let banner = computeTopBannerContent(contentW: contentW, logicalHeight: size.height, bannerStyle: bannerParagraphStyle) {
+            curY += banner.bannerH + 6
         }
 
         let bodyTop = curY
@@ -702,63 +911,29 @@ final class PiPCaptionContentViewController: UIViewController {
         ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: max(60, contentW - 28), height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         curY += 20
 
-        // 2. Active Vietnamese PTT Banner (multi-line ĐỌC + Phiên âm tiếng Việt, chuẩn ngắt từ)
-        if !pttStatusText.isEmpty {
-            let bannerPadX: CGFloat = 10
-            let bannerPadY: CGFloat = 5
-            let innerW = max(100, contentW - bannerPadX * 2)
-            let targetAttr = NSAttributedString(
-                string: Self.normalizeWrappableText(pttStatusText),
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 12, weight: .bold),
-                    .foregroundColor: UIColor.white,
-                    .paragraphStyle: bannerParagraphStyle
-                ]
-            )
-            let maxTargetH: CGFloat = logical.height <= 130 ? 30 : 48
-            let natTargetH = ceil(targetAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
-            let targetH = min(maxTargetH, natTargetH)
-            let targetTruncated = natTargetH > maxTargetH
-
-            var phoneticAttr: NSAttributedString?
-            var phoneticH: CGFloat = 0
-            var phoneticTruncated = false
-            let hasPhonetic = !pttPhoneticText.isEmpty && !isPttActiveBanner
-            if hasPhonetic {
-                let pAttr = NSAttributedString(
-                    string: Self.normalizeWrappableText("🗣 Đọc: \(pttPhoneticText)"),
-                    attributes: [
-                        .font: UIFont.systemFont(ofSize: 11, weight: .semibold),
-                        .foregroundColor: UIColor(red: 254/255, green: 240/255, blue: 138/255, alpha: 1.0),
-                        .paragraphStyle: bannerParagraphStyle
-                    ]
-                )
-                let maxPhonH: CGFloat = logical.height <= 130 ? 24 : 40
-                let natPhonH = ceil(pAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
-                phoneticH = min(maxPhonH, natPhonH)
-                phoneticTruncated = natPhonH > maxPhonH
-                phoneticAttr = pAttr
+        // 2. Top Interactive Banner (PTT Vietnamese->Target OR Compact Word Lookup Card)
+        if let banner = computeTopBannerContent(contentW: contentW, logicalHeight: logical.height, bannerStyle: bannerParagraphStyle) {
+            let bannerRect = CGRect(x: padX, y: curY, width: contentW, height: banner.bannerH)
+            let bannerPath = UIBezierPath(roundedRect: bannerRect, cornerRadius: 7)
+            banner.bgColor.setFill()
+            bannerPath.fill()
+            if let border = banner.borderColor {
+                border.setStroke()
+                bannerPath.lineWidth = 1.0
+                bannerPath.stroke()
             }
 
-            let interGap: CGFloat = phoneticH > 0 ? 3 : 0
-            let bannerH = bannerPadY + targetH + interGap + phoneticH + bannerPadY
-            let isErr = pttStatusText.hasPrefix("⚠")
-            let bannerBg = (isPttActiveBanner || isErr)
-                ? UIColor(red: 220/255, green: 38/255, blue: 38/255, alpha: 0.95)
-                : UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.94)
-            let bannerRect = CGRect(x: padX, y: curY, width: contentW, height: bannerH)
-            bannerBg.setFill()
-            UIBezierPath(roundedRect: bannerRect, cornerRadius: 7).fill()
+            let targetOpts: NSStringDrawingOptions = banner.titleTruncated ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+            banner.titleAttr.draw(with: CGRect(x: bannerRect.minX + banner.bannerPadX, y: bannerRect.minY + banner.bannerPadY, width: banner.innerW, height: banner.titleH), options: targetOpts, context: nil)
 
-            let targetOpts: NSStringDrawingOptions = targetTruncated ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
-            targetAttr.draw(with: CGRect(x: bannerRect.minX + bannerPadX, y: bannerRect.minY + bannerPadY, width: innerW, height: targetH), options: targetOpts, context: nil)
-
-            if let pAttr = phoneticAttr, phoneticH > 0 {
-                let phonOpts: NSStringDrawingOptions = phoneticTruncated ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
-                pAttr.draw(with: CGRect(x: bannerRect.minX + bannerPadX, y: bannerRect.minY + bannerPadY + targetH + interGap, width: innerW, height: phoneticH), options: phonOpts, context: nil)
+            if let sAttr = banner.subAttr, banner.subH > 0 {
+                let subOpts: NSStringDrawingOptions = banner.subTruncated ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+                sAttr.draw(with: CGRect(x: bannerRect.minX + banner.bannerPadX, y: bannerRect.minY + banner.bannerPadY + banner.titleH + banner.interGap, width: banner.innerW, height: banner.subH), options: subOpts, context: nil)
             }
-            curY += bannerH + 6
+            curY += banner.bannerH + 6
         }
+
+        var nextTargets: [DrawnTextHitTarget] = []
 
         // Fixed-height active slots + anchored prior rows (prevents lower rows from bouncing up/down)
         let snap = layoutSnapshot(for: logical)
@@ -783,6 +958,7 @@ final class PiPCaptionContentViewController: UIViewController {
                 ]
             )
             enAttr.draw(with: snap.enSlotRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            nextTargets.append(DrawnTextHitTarget(text: fittedEn, rect: snap.enSlotRect, font: enFont, paragraphStyle: bodyParagraphStyle))
         }
 
         if displayMode != .originalOnly && snap.viSlotRect.height > 0 && !activeViText.isEmpty {
@@ -872,7 +1048,9 @@ final class PiPCaptionContentViewController: UIViewController {
         var drawY = snap.priorStartY
         for block in prepared {
             if let oa = block.orig {
-                oa.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.origH), options: [.usesLineFragmentOrigin], context: nil)
+                let rect = CGRect(x: padX, y: drawY, width: contentW, height: block.origH)
+                oa.draw(with: rect, options: [.usesLineFragmentOrigin], context: nil)
+                nextTargets.append(DrawnTextHitTarget(text: oa.string, rect: rect, font: smallOrigFont, paragraphStyle: priorParagraphStyle))
                 drawY += block.origH
             }
             if let va = block.vi {
@@ -880,6 +1058,9 @@ final class PiPCaptionContentViewController: UIViewController {
                 drawY += block.viH
             }
             drawY += 4
+        }
+        if Thread.isMainThread {
+            drawnOriginalTargets = nextTargets
         }
     }
 }

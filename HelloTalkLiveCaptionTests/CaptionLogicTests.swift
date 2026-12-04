@@ -401,4 +401,47 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertFalse(PiPManager.shared.isPiPAutoStartEnabled)
         PiPManager.shared.renderAndEnqueueFrame()
     }
+
+    func testPiPPreviewWordHitTestingAndLookupBanner() {
+        let vc = PiPCaptionContentViewController()
+        vc.applySizePreset(1) // 440x192
+        vc.applyFontSize(17)
+        vc.setDisplayMode(.bilingual)
+
+        let exp = expectation(description: "Update active caption")
+        vc.updateActiveCaption(english: "Practice natural pronunciation today", vietnamese: "Luyện phát âm tự nhiên hôm nay")
+        DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 1.0)
+
+        let previewImg = vc.renderPreviewImage()
+        XCTAssertNotNil(previewImg)
+
+        let snapBefore = vc.layoutSnapshot()
+        let previewSize = CGSize(width: 400, height: 122)
+        let scale = min(previewSize.width / vc.activeLogicalSize.width, previewSize.height / vc.activeLogicalSize.height)
+        let originX = (previewSize.width - vc.activeLogicalSize.width * scale) * 0.5
+        let originY = (previewSize.height - vc.activeLogicalSize.height * scale) * 0.5
+
+        let logicalTap = CGPoint(x: snapBefore.enSlotRect.minX + 18, y: snapBefore.enSlotRect.minY + 10)
+        let viewTap = CGPoint(x: originX + logicalTap.x * scale, y: originY + logicalTap.y * scale)
+        let hitWord = vc.wordAtPreviewPoint(viewTap, viewSize: previewSize)
+        XCTAssertEqual(hitWord, "Practice")
+
+        let expLookup = expectation(description: "Update word lookup banner")
+        vc.updateWordLookupState(word: "pronunciation", phonetic: "pờ-rơ-năn-xi-ây-shần", meaning: "cách phát âm")
+        DispatchQueue.main.async { expLookup.fulfill() }
+        wait(for: [expLookup], timeout: 1.0)
+
+        XCTAssertEqual(vc.lookupWordText, "pronunciation")
+        XCTAssertEqual(vc.lookupPhoneticText, "pờ-rơ-năn-xi-ây-shần")
+        XCTAssertEqual(vc.lookupMeaningText, "cách phát âm")
+        let snapWithBanner = vc.layoutSnapshot()
+        XCTAssertGreaterThan(snapWithBanner.enSlotRect.minY, snapBefore.enSlotRect.minY)
+        XCTAssertNotNil(vc.renderPixelBuffer())
+
+        XCTAssertEqual(
+            PhoneticHelper.shared.pronounceEnglishSentence("pronunciation conversation"),
+            "pờ-rơ-năn-xi-ây-shần con-vơ-xây-shần"
+        )
+    }
 }

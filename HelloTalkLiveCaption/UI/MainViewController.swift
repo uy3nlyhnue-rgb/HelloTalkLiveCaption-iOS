@@ -176,6 +176,7 @@ final class MainViewController: UIViewController {
 
     private var selectedWord = ""
     private var selectedWordVi = ""
+    private var selectedWordPhonetic = ""
     private var pttDownTime: Date?
     private var isPttHandsFree = false
 
@@ -273,6 +274,7 @@ final class MainViewController: UIViewController {
         let iv = UIImageView()
         iv.contentMode = .scaleAspectFit
         iv.backgroundColor = .clear
+        iv.isUserInteractionEnabled = true
         iv.translatesAutoresizingMaskIntoConstraints = false
         return iv
     }()
@@ -971,6 +973,7 @@ final class MainViewController: UIViewController {
         btnSpeakWord.addTarget(self, action: #selector(onSpeakWordTapped), for: .touchUpInside)
         btnSaveWord.addTarget(self, action: #selector(onSaveWordTapped), for: .touchUpInside)
         btnCloseTooltip.addTarget(self, action: #selector(onCloseTooltipTapped), for: .touchUpInside)
+        previewImageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handlePreviewWordTap(_:))))
 
         toggleButton.addTarget(self, action: #selector(onToggleLiveTapped), for: .touchUpInside)
         pttButton.addTarget(self, action: #selector(onPttTouchDown), for: .touchDown)
@@ -1286,46 +1289,87 @@ final class MainViewController: UIViewController {
         present(vc, animated: true)
     }
 
-    // MARK: - Word Tap Lookup
+    // MARK: - Word Tap Lookup (PiP Preview & Transcript Cards)
 
-    private func onWordTapped(_ rawWord: String) {
+    @objc private func handlePreviewWordTap(_ gesture: UITapGestureRecognizer) {
+        let loc = gesture.location(in: previewImageView)
+        guard let word = PiPManager.shared.contentVC.wordAtPreviewPoint(loc, viewSize: previewImageView.bounds.size) else {
+            return
+        }
+        onWordTapped(word)
+    }
+
+    private func speakWordSlowly(_ word: String) {
+        let clean = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if ttsSynth.isSpeaking {
+            ttsSynth.stopSpeaking(at: .immediate)
+        }
+        let utter = AVSpeechUtterance(string: clean)
+        utter.voice = AVSpeechSynthesisVoice(language: SpeechManager.shared.sourceLanguage.speechLocaleId)
+        utter.rate = 0.45
+        utter.volume = 1.0
+        ttsSynth.speak(utter)
+    }
+
+    func onWordTapped(_ rawWord: String) {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'-"))
         let cleaned = rawWord.unicodeScalars.filter { allowed.contains($0) }.map(String.init).joined()
-        let minLen = (SpeechManager.shared.sourceLanguage == .english) ? 2 : 1
+        let lang = SpeechManager.shared.sourceLanguage
+        let minLen = (lang == .english) ? 2 : 1
         guard cleaned.count >= minLen else { return }
+
+        let instantPhonetic = (lang == .english)
+            ? PhoneticHelper.shared.formatPronunciation(targetText: cleaned, language: lang, remoteTransliteration: nil)
+            : ""
 
         selectedWord = cleaned
         selectedWordVi = "..."
+        selectedWordPhonetic = instantPhonetic
         wordTooltipBar.isHidden = false
-        wordTooltipLabel.text = "\(cleaned) ➔ đang dịch..."
+        wordTooltipLabel.text = instantPhonetic.isEmpty
+            ? "📖 \(cleaned)\n🇻🇳 đang dịch..."
+            : "📖 \(cleaned) • 🗣 \(instantPhonetic)\n🇻🇳 đang dịch..."
 
-        let utter = AVSpeechUtterance(string: cleaned)
-        utter.voice = AVSpeechSynthesisVoice(language: SpeechManager.shared.sourceLanguage.speechLocaleId)
-        ttsSynth.speak(utter)
+        PiPManager.shared.contentVC.updateWordLookupState(
+            word: cleaned,
+            phonetic: instantPhonetic,
+            meaning: "đang dịch..."
+        )
+        speakWordSlowly(cleaned)
 
-        TranslationManager.shared.translateFinal(text: cleaned) { [weak self] vi in
+        TranslationManager.shared.translateWordWithPhonetic(word: cleaned) { [weak self] vi, phonetic in
             guard let self = self, self.selectedWord == cleaned else { return }
             self.selectedWordVi = vi
-            self.wordTooltipLabel.text = "\(cleaned) ➔ \(vi)"
+            self.selectedWordPhonetic = phonetic
+            self.wordTooltipLabel.text = phonetic.isEmpty
+                ? "📖 \(cleaned)\n🇻🇳 \(vi)"
+                : "📖 \(cleaned) • 🗣 \(phonetic)\n🇻🇳 \(vi)"
+            PiPManager.shared.contentVC.updateWordLookupState(
+                word: cleaned,
+                phonetic: phonetic,
+                meaning: vi
+            )
         }
     }
 
     @objc private func onSpeakWordTapped() {
-        guard !selectedWord.isEmpty else { return }
-        let utter = AVSpeechUtterance(string: selectedWord)
-        utter.voice = AVSpeechSynthesisVoice(language: SpeechManager.shared.sourceLanguage.speechLocaleId)
-        ttsSynth.speak(utter)
+        speakWordSlowly(selectedWord)
     }
 
     @objc private func onSaveWordTapped() {
         guard !selectedWord.isEmpty else { return }
-        VocabularyStore.shared.save(english: selectedWord, vietnamese: selectedWordVi)
+        let meaningToSave = selectedWordPhonetic.isEmpty
+            ? selectedWordVi
+            : "\(selectedWordVi) [\(selectedWordPhonetic)]"
+        VocabularyStore.shared.save(english: selectedWord, vietnamese: meaningToSave)
         pttBannerLabel.isHidden = false
-        pttBannerLabel.text = "★ Đã lưu vào Sổ Từ Vựng: \(selectedWord) -> \(selectedWordVi)"
+        pttBannerLabel.text = "★ Đã lưu vào Sổ Từ Vựng: \(selectedWord) -> \(meaningToSave)"
     }
 
     @objc private func onCloseTooltipTapped() {
         wordTooltipBar.isHidden = true
+        PiPManager.shared.contentVC.updateWordLookupState(word: nil, phonetic: nil, meaning: nil)
     }
 
     // MARK: - HelloTalk Voice Room Transcript Cards

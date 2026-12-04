@@ -212,9 +212,31 @@ final class TranslationManager {
             completion(cached, phonetic)
             return
         }
-        queryGoogleNMTWithTranslit(text: clean, from: "vi", to: tl, cacheKey: key, romCacheKey: romKey) { translated, remoteRm in
+        queryGoogleNMTWithTranslit(text: clean, from: "vi", to: tl, cacheKey: key, romCacheKey: romKey, preferSourceTranslit: false) { translated, remoteRm in
             let phonetic = PhoneticHelper.shared.formatPronunciation(targetText: translated, language: lang, remoteTransliteration: remoteRm)
             completion(translated, phonetic)
+        }
+    }
+
+    /// Looks up a tapped word: returns Vietnamese meaning + pronunciation guide (Vietnamese syllable guide for EN, Pinyin/Romaji/Rom for CJK).
+    func translateWordWithPhonetic(word: String, completion: @escaping (_ vietnamese: String, _ phonetic: String) -> Void) {
+        let clean = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let lang = sourceLanguage
+        let sl = lang.translateCode
+        let cacheKey = "\(sl)2vi_w:\(clean.lowercased())"
+        let romCacheKey = "\(sl)2vi_wrm:\(clean.lowercased())"
+
+        if let cachedVi = cache.object(forKey: cacheKey as NSString) as String? {
+            let cachedRm = cache.object(forKey: romCacheKey as NSString) as String?
+            let guide = PhoneticHelper.shared.formatPronunciation(targetText: clean, language: lang, remoteTransliteration: cachedRm)
+            completion(cachedVi, guide)
+            return
+        }
+
+        queryGoogleNMTWithTranslit(text: clean, from: sl, to: "vi", cacheKey: cacheKey, romCacheKey: romCacheKey, preferSourceTranslit: true) { rawVi, remoteRm in
+            let guide = PhoneticHelper.shared.formatPronunciation(targetText: clean, language: lang, remoteTransliteration: remoteRm)
+            completion(rawVi, guide)
         }
     }
 
@@ -242,6 +264,7 @@ final class TranslationManager {
         to tl: String,
         cacheKey: String?,
         romCacheKey: String?,
+        preferSourceTranslit: Bool = false,
         attempt: Int = 0,
         completion: @escaping (String, String?) -> Void
     ) {
@@ -266,8 +289,14 @@ final class TranslationManager {
                 let joined = segments.compactMap { $0.first as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
                 if !joined.isEmpty {
                     let translitParts = segments.compactMap { seg -> String? in
-                        guard seg.count >= 3, seg.first is NSNull else { return nil }
-                        return seg[2] as? String
+                        guard seg.first is NSNull else { return nil }
+                        if preferSourceTranslit, seg.count >= 4, let srcRm = seg[3] as? String, !srcRm.isEmpty {
+                            return srcRm
+                        }
+                        if seg.count >= 3, let dstRm = seg[2] as? String, !dstRm.isEmpty {
+                            return dstRm
+                        }
+                        return nil
                     }
                     let remoteRm = translitParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
                     if let ck = cacheKey {
@@ -285,7 +314,7 @@ final class TranslationManager {
 
             if attempt == 0 {
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                    self?.queryGoogleNMTWithTranslit(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: romCacheKey, attempt: 1, completion: completion)
+                    self?.queryGoogleNMTWithTranslit(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: romCacheKey, preferSourceTranslit: preferSourceTranslit, attempt: 1, completion: completion)
                 }
             } else {
                 self?.queryMyMemoryFallback(text: text, from: sl, to: tl, cacheKey: cacheKey, completion: completion)

@@ -32,7 +32,17 @@ final class PhoneticHelper {
         "divide": "đi-vai", "collection": "cờ-léc-shần", "smaller": "xờ-mo-lơ", "small": "xờ-mo", "pieces": "pi-xịt",
         "loud": "lao", "clear": "cờ-lia", "voice": "voi-xờ", "room": "rum", "helloTalk": "hơ-lâu-thóc",
         "mean": "min", "meaning": "mi-ning", "word": "uớt", "sentence": "xen-tần-xờ", "question": "quét-chần",
-        "really": "ri-ơ-li", "very": "ve-ri", "much": "mắt-chờ", "many": "me-ni", "some": "xăm", "any": "e-ni"
+        "really": "ri-ơ-li", "very": "ve-ri", "much": "mắt-chờ", "many": "me-ni", "some": "xăm", "any": "e-ni",
+        "pronunciation": "pờ-rơ-năn-xi-ây-shần", "vocabulary": "vâu-khe-biu-le-ri", "translate": "tơ-ren-xờ-lết",
+        "translation": "tơ-ren-xờ-lây-shần", "conversation": "con-vơ-xây-shần", "interesting": "in-tơ-rết-ting",
+        "actually": "ác-chu-ơ-li", "definitely": "đe-phơ-nịt-li", "different": "đíp-phơ-rần",
+        "together": "tu-ghe-đơ", "remember": "ri-mem-bơ", "favorite": "phây-vơ-rịt", "country": "căn-tơ-ri",
+        "weather": "ue-đơ", "something": "xăm-thing", "anything": "e-ni-thing", "everything": "ép-ri-thing",
+        "wonderful": "uăn-đơ-phun", "important": "im-po-tần", "comfortable": "căm-phơ-tơ-bồ",
+        "beautiful": "biu-ti-phun", "especially": "ịt-xờ-pe-shờ-li", "usually": "diu-du-ơ-li",
+        "probably": "pờ-ro-bơ-bờ-li", "experience": "ích-xờ-pia-ri-ần", "example": "ích-xam-pồ",
+        "because": "bi-co-dờ", "friendliness": "phờ-ren-li-nịt", "schedule": "xờ-ke-diu",
+        "culture": "căn-chơ", "native": "nây-tịp", "fluent": "phờ-lu-ần", "accent": "ác-xần"
     ]
 
     func formatPronunciation(targetText: String, language: SourceLanguage, remoteTransliteration: String?) -> String {
@@ -60,20 +70,39 @@ final class PhoneticHelper {
     }
 
     private func approximateEnglishWord(_ word: String) -> String {
-        var s = word.lowercased()
+        var s = word.lowercased().trimmingCharacters(in: CharacterSet.letters.inverted)
+        guard !s.isEmpty else { return word }
+
+        // Handle common multi-syllable suffixes cleanly with hyphens so unknown words read naturally
+        let suffixRules: [(String, String)] = [
+            ("ation", "-ây-shần"), ("ition", "-i-shần"), ("tion", "-shần"), ("sion", "-giần"),
+            ("cious", "-shớt"), ("tious", "-shớt"), ("ment", "-mần"), ("ness", "-nịt"),
+            ("able", "-ơ-bồ"), ("ible", "-ơ-bồ"), ("ally", "-ơ-li"), ("ful", "-phun"),
+            ("less", "-lịt"), ("ing", "-ing"), ("ly", "-li")
+        ]
+        var tail = ""
+        for (suf, pho) in suffixRules where s.count > suf.count + 2 && s.hasSuffix(suf) {
+            s = String(s.dropLast(suf.count))
+            tail = pho
+            break
+        }
+
+        if s.count > 3 && s.hasSuffix("e") && !s.hasSuffix("ee") && !s.hasSuffix("le") {
+            s = String(s.dropLast())
+        }
+
         let replacements: [(String, String)] = [
-            ("tion", "shần"), ("sion", "giần"), ("cious", "shớt"), ("tious", "shớt"),
-            ("ough", "âu"), ("ight", "ai"), ("qu", "qu"), ("ph", "ph"),
+            ("ough", "âu"), ("igh", "ai"), ("qu", "qu"), ("ph", "ph"),
             ("sh", "s"), ("ch", "ch"), ("th", "th"), ("wh", "u"), ("kn", "n"), ("wr", "r"),
             ("ee", "i"), ("ea", "i"), ("oo", "u"), ("ou", "ao"), ("ow", "âu"),
             ("ai", "ây"), ("ay", "ây"), ("oa", "âu"), ("oi", "oi"), ("oy", "oi"),
-            ("ar", "a"), ("or", "o"), ("er", "ơ"), ("ir", "ơ"), ("ur", "ơ"),
-            ("ck", "c"), ("ng", "ng"), ("j", "gi"), ("w", "u"), ("y", "i"),
+            ("au", "o"), ("aw", "o"), ("ar", "a"), ("or", "o"), ("er", "ơ"), ("ir", "ơ"), ("ur", "ơ"),
+            ("ck", "c"), ("ng", "ng"), ("c", "k"), ("j", "gi"), ("w", "u"), ("y", "i"),
             ("a", "a"), ("e", "e"), ("i", "i"), ("o", "o"), ("u", "u")
         ]
         for (src, dst) in replacements {
             s = s.replacingOccurrences(of: src, with: dst)
         }
-        return s
+        return (s + tail).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 }
