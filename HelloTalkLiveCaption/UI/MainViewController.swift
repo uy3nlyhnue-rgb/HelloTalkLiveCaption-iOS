@@ -918,7 +918,17 @@ final class MainViewController: UIViewController {
             self?.togglePiPVietnamesePtt()
         }
         PiPManager.shared.onPiPPlayPauseToggled = { [weak self] playing in
-            guard let self = self, self.isRunning else { return }
+            guard let self = self else { return }
+            guard self.isRunning else {
+                PiPManager.shared.contentVC.updateVietnamesePttState(
+                    isListening: false,
+                    spokenText: nil,
+                    translatedTarget: "⚠ Bấm 'CC Bật Live (PiP)' trong app trước!",
+                    phoneticGuide: "Chạm ⤢ góc trên để mở nhanh app"
+                )
+                PiPManager.shared.setPlayingState(true, updateBannerPaused: false)
+                return
+            }
             if self.isPipCenterVietnamesePtt {
                 self.togglePiPVietnamesePtt()
                 PiPManager.shared.setPlayingState(!self.isPttHandsFree, updateBannerPaused: false)
@@ -1694,10 +1704,11 @@ final class MainViewController: UIViewController {
             }
             do {
                 try SpeechManager.shared.startListening()
+                self.isRunning = true
+                PiPManager.shared.setPlayingState(true, updateBannerPaused: false)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                     PiPManager.shared.startPiP()
                 }
-                self.isRunning = true
                 self.updateRouteIndicator()
                 self.toggleButton.setTitle("CC Dừng Live", for: .normal)
                 self.toggleButton.backgroundColor = HTTheme.coral

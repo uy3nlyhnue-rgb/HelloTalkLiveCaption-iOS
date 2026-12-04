@@ -385,4 +385,20 @@ final class CaptionLogicTests: XCTestCase {
             }
         }
     }
+
+    func testSampleBufferLayerHasActiveControlTimebaseForPiPControls() {
+        let container = SampleBufferContainerView(frame: CGRect(x: 0, y: 0, width: 320, height: 140))
+        let tb = container.ensureControlTimebase()
+        XCTAssertNotNil(tb)
+        XCTAssertNotNil(container.displayLayer.controlTimebase)
+        if let tb = tb {
+            XCTAssertEqual(CMTimebaseGetRate(tb), 1.0, accuracy: 0.01)
+        }
+
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 140))
+        PiPManager.shared.setupPiP(with: host)
+        XCTAssertTrue(PiPManager.shared.hasControlTimebase)
+        XCTAssertFalse(PiPManager.shared.isPiPAutoStartEnabled)
+        PiPManager.shared.renderAndEnqueueFrame()
+    }
 }

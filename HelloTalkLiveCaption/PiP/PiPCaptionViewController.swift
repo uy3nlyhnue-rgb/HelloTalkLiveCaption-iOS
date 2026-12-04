@@ -30,18 +30,38 @@ final class SampleBufferContainerView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        displayLayer.backgroundColor = UIColor.clear.cgColor
-        displayLayer.isOpaque = false
+        configureLayer()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
+        configureLayer()
+    }
+
+    private func configureLayer() {
         backgroundColor = .clear
         isOpaque = false
         displayLayer.backgroundColor = UIColor.clear.cgColor
         displayLayer.isOpaque = false
+        ensureControlTimebase()
+    }
+
+    @discardableResult
+    func ensureControlTimebase() -> CMTimebase? {
+        if let existing = displayLayer.controlTimebase {
+            return existing
+        }
+        var timebase: CMTimebase?
+        let status = CMTimebaseCreateWithSourceClock(
+            allocator: kCFAllocatorDefault,
+            sourceClock: CMClockGetHostTimeClock(),
+            timebaseOut: &timebase
+        )
+        guard status == noErr, let tb = timebase else { return nil }
+        CMTimebaseSetTime(tb, time: .zero)
+        CMTimebaseSetRate(tb, rate: 1.0)
+        displayLayer.controlTimebase = tb
+        return tb
     }
 }
 
@@ -873,8 +893,12 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     private weak var previewImageView: UIImageView?
 
     private var frameCounter: Int = 0
+    private var lastEnqueuedPtsSec: Double = -0.001
     private var isPiPPlayingState = true
     private var heartbeatTimer: DispatchSourceTimer?
+
+    var hasControlTimebase: Bool { sampleView.displayLayer.controlTimebase != nil }
+    var isPiPAutoStartEnabled: Bool { pipController?.canStartPictureInPictureAutomaticallyFromInline ?? false }
 
     var onPiPStatusChanged: ((Bool) -> Void)?
     var onPiPPlayPauseToggled: ((Bool) -> Void)?
@@ -897,6 +921,7 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
             hostContainer.insertSubview(sampleView, at: 0)
         }
 
+        sampleView.ensureControlTimebase()
         renderAndEnqueueFrame()
 
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
@@ -905,10 +930,15 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
             playbackDelegate: self
         )
         pipController = AVPictureInPictureController(contentSource: source)
-        pipController?.canStartPictureInPictureAutomaticallyFromInline = true
-        // Hide ↺15 / ↻15 YouTube-style skip chrome cleanly while keeping reliable background media PiP alive
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = false
+        // Hide ↺15 / ↻15 YouTube-style skip chrome cleanly while keeping ▶/⏸ interactive
         pipController?.requiresLinearPlayback = true
         pipController?.delegate = self
+        pipController?.invalidatePlaybackState()
+    }
+
+    func setAutoStartEnabled(_ enabled: Bool) {
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
     }
 
     func setPlayingState(_ playing: Bool, updateBannerPaused: Bool = true) {
@@ -920,21 +950,31 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     }
 
     func startPiP() {
+        sampleView.ensureControlTimebase()
+        if let tb = sampleView.displayLayer.controlTimebase {
+            CMTimebaseSetRate(tb, rate: 1.0)
+        }
         renderAndEnqueueFrame()
         startHeartbeat()
         guard let pip = pipController else { return }
+        pip.canStartPictureInPictureAutomaticallyFromInline = true
+        pip.invalidatePlaybackState()
         if !pip.isPictureInPictureActive {
             pip.startPictureInPicture()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
-            guard let self = self, let p = self.pipController, !p.isPictureInPictureActive else { return }
+            guard let self = self, let p = self.pipController else { return }
             self.renderAndEnqueueFrame()
-            p.startPictureInPicture()
+            p.invalidatePlaybackState()
+            if !p.isPictureInPictureActive {
+                p.startPictureInPicture()
+            }
         }
     }
 
     func stopPiP() {
         stopHeartbeat()
+        pipController?.canStartPictureInPictureAutomaticallyFromInline = false
         guard let pip = pipController, pip.isPictureInPictureActive else { return }
         pip.stopPictureInPicture()
     }
@@ -959,12 +999,16 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
         if let imgView = previewImageView {
             imgView.image = contentVC.renderPreviewImage()
         }
+        let tb = sampleView.ensureControlTimebase()
         if sampleView.displayLayer.status == .failed {
             sampleView.displayLayer.flush()
+            lastEnqueuedPtsSec = -0.001
         }
         guard let pb = contentVC.renderPixelBuffer() else { return }
         frameCounter = (frameCounter + 1) % 60000
-        let pts = 1800.0 + Double(frameCounter) * 0.01
+        let baseSec = tb.map { max(0.0, CMTimeGetSeconds(CMTimebaseGetTime($0))) } ?? 0.0
+        let pts = max(lastEnqueuedPtsSec + 0.001, baseSec)
+        lastEnqueuedPtsSec = pts
         if let sb = createSampleBuffer(from: pb, ptsSeconds: pts) {
             sampleView.displayLayer.enqueue(sb)
         }
@@ -1009,14 +1053,26 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
 
     // MARK: - AVPictureInPictureControllerDelegate
 
+    func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
+        sampleView.ensureControlTimebase()
+        renderAndEnqueueFrame()
+        pictureInPictureController.invalidatePlaybackState()
+    }
+
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         renderAndEnqueueFrame()
+        pictureInPictureController.invalidatePlaybackState()
         onPiPStatusChanged?(true)
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         renderAndEnqueueFrame()
+        pictureInPictureController.invalidatePlaybackState()
         onPiPStatusChanged?(false)
+    }
+
+    func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(true)
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
@@ -1046,6 +1102,7 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
         DispatchQueue.main.async { [weak self] in
             self?.renderAndEnqueueFrame()
+            self?.pipController?.invalidatePlaybackState()
         }
     }
 
