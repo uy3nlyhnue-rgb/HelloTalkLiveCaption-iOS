@@ -671,12 +671,12 @@ final class PiPCaptionContentViewController: UIViewController {
         let insets = Self.contentInsets(for: size)
         let padX = insets.left
         let contentW = max(120, size.width - insets.left - insets.right)
-        let bodyParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 2.5)
+        let bodyParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
         let bannerParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
 
-        var curY = insets.top + 20
+        var curY = insets.top + 17
         if let banner = computeTopBannerContent(contentW: contentW, logicalHeight: size.height, bannerStyle: bannerParagraphStyle) {
-            curY += banner.bannerH + 6
+            curY += banner.bannerH + 5
         }
 
         let bodyTop = curY
@@ -686,18 +686,18 @@ final class PiPCaptionContentViewController: UIViewController {
         let enFont = UIFont.systemFont(ofSize: currentFontSizePt, weight: .bold)
         let viSize = (displayMode == .vietnameseOnly) ? currentFontSizePt : max(currentFontSizePt - 2.0, 12)
         let viFont = UIFont.systemFont(ofSize: viSize, weight: .semibold)
-        let enLineH = ceil(enFont.lineHeight) + 2
-        let viLineH = ceil(viFont.lineHeight) + 2
+        let enLineH = ceil(enFont.lineHeight) + 1
+        let viLineH = ceil(viFont.lineHeight) + 1
         let lineGap = bodyParagraphStyle.lineSpacing
-        let enTwoLineH = ceil(enFont.lineHeight * 2 + lineGap) + 2
-        let viTwoLineH = ceil(viFont.lineHeight * 2 + lineGap) + 2
-        let activeGap: CGFloat = 4
+        let enTwoLineH = ceil(enFont.lineHeight * 2 + lineGap) + 1
+        let viTwoLineH = ceil(viFont.lineHeight * 2 + lineGap) + 1
+        let activeGap: CGFloat = 3
 
         let enSlotH: CGFloat
         let viSlotH: CGFloat
         switch displayMode {
         case .bilingual:
-            let minPriorReserve: CGFloat = totalAvailH >= 120 ? 34 : 0
+            let minPriorReserve: CGFloat = totalAvailH >= 118 ? 38 : 0
             let maxActiveZoneH = max(40, totalAvailH - minPriorReserve)
             if enTwoLineH + activeGap + viTwoLineH <= maxActiveZoneH {
                 enSlotH = enTwoLineH
@@ -709,12 +709,12 @@ final class PiPCaptionContentViewController: UIViewController {
             }
         case .vietnameseOnly:
             enSlotH = 0
-            let minPriorReserve: CGFloat = totalAvailH >= 100 ? 32 : 0
+            let minPriorReserve: CGFloat = totalAvailH >= 96 ? 34 : 0
             let maxActiveZoneH = max(32, totalAvailH - minPriorReserve)
             viSlotH = min(viTwoLineH, maxActiveZoneH)
         case .originalOnly:
             viSlotH = 0
-            let minPriorReserve: CGFloat = totalAvailH >= 100 ? 32 : 0
+            let minPriorReserve: CGFloat = totalAvailH >= 96 ? 34 : 0
             let maxActiveZoneH = max(32, totalAvailH - minPriorReserve)
             enSlotH = min(enTwoLineH, maxActiveZoneH)
         }
@@ -723,14 +723,14 @@ final class PiPCaptionContentViewController: UIViewController {
         let viSlotY = bodyTop + (enSlotH > 0 ? enSlotH + activeGap : 0)
         let viSlotRect = CGRect(x: padX, y: viSlotY, width: contentW, height: viSlotH)
         let activeZoneBottom = (viSlotH > 0 ? viSlotRect.maxY : enSlotRect.maxY)
-        let dividerY = activeZoneBottom + 4
-        let priorStartY = activeZoneBottom + 8
+        let dividerY = activeZoneBottom + 3
+        let priorStartY = activeZoneBottom + 6
 
         let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
         let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
         let smallOrigFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.0, 11), 15), weight: .medium)
         let smallViFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.5, 10.5), 14.5), weight: .regular)
-        let priorParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 2.0)
+        let priorParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
 
         var priorRects: [CGRect] = []
         var usedPriorH: CGFloat = 0
@@ -753,12 +753,19 @@ final class PiPCaptionContentViewController: UIViewController {
                 )
                 vH = ceil(a.boundingRect(with: CGSize(width: contentW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
             }
-            let blockH = oH + vH + 4
-            guard usedPriorH + blockH <= availPriorH else { break }
-            priorRects.append(CGRect(x: padX, y: drawY, width: contentW, height: blockH))
-            drawY += blockH
-            usedPriorH += blockH
-            if priorRects.count >= 5 { break }
+            let blockH = oH + vH + 3
+            let remaining = availPriorH - usedPriorH
+            if blockH <= remaining {
+                priorRects.append(CGRect(x: padX, y: drawY, width: contentW, height: blockH))
+                drawY += blockH
+                usedPriorH += blockH
+                if priorRects.count >= 5 { break }
+            } else if remaining >= 20 {
+                priorRects.append(CGRect(x: padX, y: drawY, width: contentW, height: remaining))
+                break
+            } else {
+                break
+            }
         }
 
         return PiPCaptionLayoutSnapshot(
@@ -875,14 +882,14 @@ final class PiPCaptionContentViewController: UIViewController {
         let padX = insets.left
         let contentW = max(120, logical.width - insets.left - insets.right)
         var curY = insets.top
-        let bodyParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 2.5)
+        let bodyParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
         let bannerParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
         let headerStyle = NSMutableParagraphStyle()
         headerStyle.alignment = .left
         headerStyle.lineBreakMode = .byTruncatingTail
 
         // 1. Clean HelloTalk Header (leaves space at corners for rounded PiP bezel & Apple HUD)
-        let ccRect = CGRect(x: padX, y: curY, width: 22, height: 15)
+        let ccRect = CGRect(x: padX, y: curY, width: 22, height: 14)
         (isPausedState ? UIColor(red: 239/255, green: 68/255, blue: 68/255, alpha: 0.95) : UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: 0.95)).setFill()
         UIBezierPath(roundedRect: ccRect, cornerRadius: 4).fill()
 
@@ -895,7 +902,7 @@ final class PiPCaptionContentViewController: UIViewController {
                 .foregroundColor: UIColor.white,
                 .paragraphStyle: ccStyle
             ]
-        ).draw(in: CGRect(x: ccRect.minX, y: ccRect.minY + 1.5, width: ccRect.width, height: 13))
+        ).draw(in: CGRect(x: ccRect.minX, y: ccRect.minY + 1, width: ccRect.width, height: 12))
 
         let statusText = Self.normalizeWrappableText("\(sourceBadgeText)⇄🇻🇳 • \(displayMode.title) • \(routeBadgeText)")
         NSAttributedString(
@@ -908,8 +915,8 @@ final class PiPCaptionContentViewController: UIViewController {
                 .shadow: shadow,
                 .paragraphStyle: headerStyle
             ]
-        ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 1, width: max(60, contentW - 28), height: 15), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-        curY += 20
+        ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 0.5, width: max(60, contentW - 28), height: 14), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        curY += 17
 
         // 2. Top Interactive Banner (PTT Vietnamese->Target OR Compact Word Lookup Card)
         if let banner = computeTopBannerContent(contentW: contentW, logicalHeight: logical.height, bannerStyle: bannerParagraphStyle) {
@@ -930,15 +937,16 @@ final class PiPCaptionContentViewController: UIViewController {
                 let subOpts: NSStringDrawingOptions = banner.subTruncated ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
                 sAttr.draw(with: CGRect(x: bannerRect.minX + banner.bannerPadX, y: bannerRect.minY + banner.bannerPadY + banner.titleH + banner.interGap, width: banner.innerW, height: banner.subH), options: subOpts, context: nil)
             }
-            curY += banner.bannerH + 6
+            curY += banner.bannerH + 5
         }
 
         var nextTargets: [DrawnTextHitTarget] = []
 
-        // Fixed-height active slots + anchored prior rows (prevents lower rows from bouncing up/down)
+        // Fixed priorStartY prevents lower rows from jumping while active EN + VI hug tightly (no black gap between them)
         let snap = layoutSnapshot(for: logical)
         let bodyBottom = max(snap.priorStartY, logical.height - insets.bottom)
 
+        var activeEnActualBottom = snap.enSlotRect.minY
         if displayMode != .vietnameseOnly && snap.enSlotRect.height > 0 {
             let enFont = UIFont.systemFont(ofSize: currentFontSizePt, weight: .bold)
             let fittedEn = Self.fitTailText(
@@ -957,18 +965,24 @@ final class PiPCaptionContentViewController: UIViewController {
                     .paragraphStyle: bodyParagraphStyle
                 ]
             )
-            enAttr.draw(with: snap.enSlotRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            nextTargets.append(DrawnTextHitTarget(text: fittedEn, rect: snap.enSlotRect, font: enFont, paragraphStyle: bodyParagraphStyle))
+            let measuredEnH = ceil(enAttr.boundingRect(with: CGSize(width: snap.enSlotRect.width, height: snap.enSlotRect.height), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+            let drawEnH = min(snap.enSlotRect.height, measuredEnH)
+            let drawEnRect = CGRect(x: snap.enSlotRect.minX, y: snap.enSlotRect.minY, width: snap.enSlotRect.width, height: drawEnH)
+            enAttr.draw(with: drawEnRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            nextTargets.append(DrawnTextHitTarget(text: fittedEn, rect: drawEnRect, font: enFont, paragraphStyle: bodyParagraphStyle))
+            activeEnActualBottom = drawEnRect.maxY
         }
 
         if displayMode != .originalOnly && snap.viSlotRect.height > 0 && !activeViText.isEmpty {
             let viSize = (displayMode == .vietnameseOnly) ? currentFontSizePt : max(currentFontSizePt - 2.0, 12)
             let viFont = UIFont.systemFont(ofSize: viSize, weight: .semibold)
+            let compactViY = (displayMode == .bilingual) ? min(snap.viSlotRect.minY, activeEnActualBottom + 3) : snap.viSlotRect.minY
+            let maxCompactViH = max(snap.viSlotRect.height, snap.dividerY - 3 - compactViY)
             let fittedVi = Self.fitTailText(
                 "🇻🇳 \(activeViText)",
                 font: viFont,
                 maxWidth: snap.viSlotRect.width,
-                maxHeight: snap.viSlotRect.height,
+                maxHeight: maxCompactViH,
                 paragraphStyle: bodyParagraphStyle
             )
             let viAttr = NSAttributedString(
@@ -980,21 +994,24 @@ final class PiPCaptionContentViewController: UIViewController {
                     .paragraphStyle: bodyParagraphStyle
                 ]
             )
-            viAttr.draw(with: snap.viSlotRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            let viDrawRect = CGRect(x: snap.viSlotRect.minX, y: compactViY, width: snap.viSlotRect.width, height: maxCompactViH)
+            viAttr.draw(with: viDrawRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         }
 
-        // Pack previous turns top-down cleanly inside anchored [snap.priorStartY, bodyBottom]
+        // Pack previous turns top-down tightly inside [snap.priorStartY, bodyBottom] without leaving black voids
         let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
         let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
         let smallOrigFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.0, 11), 15), weight: .medium)
         let smallViFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.5, 10.5), 14.5), weight: .regular)
-        let priorParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 2.0)
+        let priorParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
 
         struct PreparedBlock {
             let orig: NSAttributedString?
             let origH: CGFloat
+            let origClipped: Bool
             let vi: NSAttributedString?
             let viH: CGFloat
+            let viClipped: Bool
             let totalH: CGFloat
         }
 
@@ -1033,11 +1050,29 @@ final class PiPCaptionContentViewController: UIViewController {
                 vH = ceil(a.boundingRect(with: CGSize(width: contentW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
                 vAttr = a
             }
-            let blockH = oH + vH + 4
-            guard usedPriorH + blockH <= availPriorH else { break }
-            prepared.append(PreparedBlock(orig: oAttr, origH: oH, vi: vAttr, viH: vH, totalH: blockH))
-            usedPriorH += blockH
-            if prepared.count >= 5 { break }
+            let blockH = oH + vH + 3
+            let remaining = availPriorH - usedPriorH
+            if blockH <= remaining {
+                prepared.append(PreparedBlock(orig: oAttr, origH: oH, origClipped: false, vi: vAttr, viH: vH, viClipped: false, totalH: blockH))
+                usedPriorH += blockH
+                if prepared.count >= 5 { break }
+            } else if remaining >= 20 {
+                let clippedOrigH = min(oH, remaining)
+                let remAfterOrig = max(0, remaining - clippedOrigH)
+                let clippedViH = (remAfterOrig >= 14) ? min(vH, remAfterOrig) : 0
+                prepared.append(PreparedBlock(
+                    orig: oAttr,
+                    origH: clippedOrigH,
+                    origClipped: clippedOrigH < oH,
+                    vi: clippedViH > 0 ? vAttr : nil,
+                    viH: clippedViH,
+                    viClipped: clippedViH > 0 && clippedViH < vH,
+                    totalH: clippedOrigH + clippedViH
+                ))
+                break
+            } else {
+                break
+            }
         }
 
         if !prepared.isEmpty && availPriorH > 0 {
@@ -1047,17 +1082,19 @@ final class PiPCaptionContentViewController: UIViewController {
 
         var drawY = snap.priorStartY
         for block in prepared {
-            if let oa = block.orig {
+            if let oa = block.orig, block.origH > 0 {
                 let rect = CGRect(x: padX, y: drawY, width: contentW, height: block.origH)
-                oa.draw(with: rect, options: [.usesLineFragmentOrigin], context: nil)
+                let opts: NSStringDrawingOptions = block.origClipped ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+                oa.draw(with: rect, options: opts, context: nil)
                 nextTargets.append(DrawnTextHitTarget(text: oa.string, rect: rect, font: smallOrigFont, paragraphStyle: priorParagraphStyle))
                 drawY += block.origH
             }
-            if let va = block.vi {
-                va.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.viH), options: [.usesLineFragmentOrigin], context: nil)
+            if let va = block.vi, block.viH > 0 {
+                let opts: NSStringDrawingOptions = block.viClipped ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+                va.draw(with: CGRect(x: padX, y: drawY, width: contentW, height: block.viH), options: opts, context: nil)
                 drawY += block.viH
             }
-            drawY += 4
+            drawY += 3
         }
         if Thread.isMainThread {
             drawnOriginalTargets = nextTargets

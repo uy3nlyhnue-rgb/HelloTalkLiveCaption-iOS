@@ -443,5 +443,24 @@ final class CaptionLogicTests: XCTestCase {
             PhoneticHelper.shared.pronounceEnglishSentence("pronunciation conversation"),
             "pờ-rơ-năn-xi-ây-shần con-vơ-xây-shần"
         )
+
+        // Verify medium preset (440x192) fills bottom space efficiently with prior turn rendered cleanly
+        let fillExp = expectation(description: "Fill PiP space")
+        vc.pushCommittedSentence(
+            english: "First turn fills bottom nicely",
+            vietnamese: "Lượt đầu lấp đầy khung gọn",
+            previousEn: nil,
+            previousVi: nil
+        )
+        vc.pushCommittedSentence(
+            english: "Practice natural pronunciation today",
+            vietnamese: "Luyện phát âm tự nhiên hôm nay",
+            previousEn: "First turn fills bottom nicely",
+            previousVi: "Lượt đầu lấp đầy khung gọn"
+        )
+        DispatchQueue.main.async { fillExp.fulfill() }
+        wait(for: [fillExp], timeout: 1.0)
+        let fillSnap = vc.layoutSnapshot()
+        XCTAssertFalse(fillSnap.priorBlockRects.isEmpty, "Preset Vừa must fit prior turn without leaving wasted black space")
     }
 }
