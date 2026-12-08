@@ -579,10 +579,29 @@ final class MainViewController: UIViewController {
 
     private let opacityLabel: UILabel = {
         let l = UILabel()
-        l.text = "Mờ: 84%"
+        l.text = "Nền: 84%"
         l.textColor = HTTheme.textMuted
-        l.font = UIFont.systemFont(ofSize: 11, weight: .medium)
+        l.font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
         return l
+    }()
+
+    private let pipOpacityRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 8
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let pipOpacityPresets: UISegmentedControl = {
+        let sc = UISegmentedControl(items: ["Trong 0%", "Nhẹ 35%", "Vừa 65%", "Đậm 90%"])
+        sc.selectedSegmentIndex = UISegmentedControl.noSegment
+        sc.backgroundColor = HTTheme.surface
+        sc.selectedSegmentTintColor = HTTheme.amber
+        sc.setTitleTextAttributes([.foregroundColor: HTTheme.textMuted, .font: UIFont.systemFont(ofSize: 10.5, weight: .medium)], for: .normal)
+        sc.setTitleTextAttributes([.foregroundColor: HTTheme.bgPrimary, .font: UIFont.systemFont(ofSize: 10.5, weight: .bold)], for: .selected)
+        return sc
     }()
 
     private let opacitySlider: UISlider = {
@@ -789,8 +808,10 @@ final class MainViewController: UIViewController {
             ("Kiểu hiển thị", displayModeSegment),
             ("Công cụ nhanh", controlStrip),
             ("Cỡ chữ", fontSliderRow),
-            ("Khung PiP", pipCustomizeRow),
+            ("Kích thước khung PiP", pipCustomizeRow),
             (nil, pipCustomSizeRow),
+            ("Độ trong suốt nền PiP", pipOpacityRow),
+            (nil, pipOpacityPresets),
             ("Gợi ý trả lời nhanh", quickReplyScroll),
             ("Khác (Gemini Key / Hướng dẫn)", linksRow)
         ]
@@ -863,7 +884,7 @@ final class MainViewController: UIViewController {
         let savedOpacity = ud.object(forKey: "pip_opacity") as? Double ?? 0.72
         pipOpacity = PiPCaptionContentViewController.clampOpacity(CGFloat(savedOpacity))
         opacitySlider.value = Float(pipOpacity)
-        opacityLabel.text = "Mờ: \(Int(round(pipOpacity * 100)))%"
+        opacityLabel.text = "Nền: \(Int(round(pipOpacity * 100)))%"
 
         if let rawMode = ud.object(forKey: "caption_display_mode") as? Int,
            let m = CaptionDisplayMode(rawValue: rawMode) {
@@ -962,9 +983,9 @@ final class MainViewController: UIViewController {
         fontSliderRow.addArrangedSubview(fontSlider)
 
         pipCustomizeRow.addArrangedSubview(pipSizeSegment)
-        pipCustomizeRow.addArrangedSubview(opacityLabel)
-        pipCustomizeRow.addArrangedSubview(opacitySlider)
-        pipSizeSegment.widthAnchor.constraint(equalToConstant: 176).isActive = true
+        pipOpacityRow.addArrangedSubview(opacityLabel)
+        pipOpacityRow.addArrangedSubview(opacitySlider)
+        opacityLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         [pipWidthLabel, pipWidthSlider, pipHeightLabel, pipHeightSlider].forEach {
             pipCustomSizeRow.addArrangedSubview($0)
@@ -1017,6 +1038,8 @@ final class MainViewController: UIViewController {
             controlStrip.heightAnchor.constraint(equalToConstant: 30),
             pipCustomizeRow.heightAnchor.constraint(equalToConstant: 28),
             pipCustomSizeRow.heightAnchor.constraint(equalToConstant: 26),
+            pipOpacityRow.heightAnchor.constraint(equalToConstant: 30),
+            pipOpacityPresets.heightAnchor.constraint(equalToConstant: 28),
             quickReplyScroll.heightAnchor.constraint(equalToConstant: 48),
 
             transcriptScroll.topAnchor.constraint(equalTo: controlsStack.bottomAnchor, constant: 6),
@@ -1102,6 +1125,7 @@ final class MainViewController: UIViewController {
         pipWidthSlider.addTarget(self, action: #selector(onPipCustomSizeChanged), for: .valueChanged)
         pipHeightSlider.addTarget(self, action: #selector(onPipCustomSizeChanged), for: .valueChanged)
         opacitySlider.addTarget(self, action: #selector(onOpacityChanged), for: .valueChanged)
+        pipOpacityPresets.addTarget(self, action: #selector(onOpacityPresetChanged), for: .valueChanged)
 
         btnTheme.addTarget(self, action: #selector(onThemeTapped), for: .touchUpInside)
         btnFilter.addTarget(self, action: #selector(onFilterTapped), for: .touchUpInside)
@@ -1972,7 +1996,19 @@ final class MainViewController: UIViewController {
 
     @objc private func onOpacityChanged() {
         pipOpacity = PiPCaptionContentViewController.clampOpacity(CGFloat(opacitySlider.value))
-        opacityLabel.text = "Mờ: \(Int(round(pipOpacity * 100)))%"
+        opacityLabel.text = "Nền: \(Int(round(pipOpacity * 100)))%"
+        pipOpacityPresets.selectedSegmentIndex = UISegmentedControl.noSegment
+        UserDefaults.standard.set(Double(pipOpacity), forKey: "pip_opacity")
+        PiPManager.shared.contentVC.applyOpacity(pipOpacity)
+    }
+
+    @objc private func onOpacityPresetChanged() {
+        let presets: [CGFloat] = [0.0, 0.35, 0.65, 0.90]
+        let idx = pipOpacityPresets.selectedSegmentIndex
+        guard idx >= 0 && idx < presets.count else { return }
+        pipOpacity = presets[idx]
+        opacitySlider.value = Float(pipOpacity)
+        opacityLabel.text = "Nền: \(Int(round(pipOpacity * 100)))%"
         UserDefaults.standard.set(Double(pipOpacity), forKey: "pip_opacity")
         PiPManager.shared.contentVC.applyOpacity(pipOpacity)
     }

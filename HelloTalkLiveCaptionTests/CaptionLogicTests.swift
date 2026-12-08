@@ -591,5 +591,17 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertEqual(vc.currentThemeIndex, 2)
         XCTAssertNotNil(vc.renderPixelBuffer())
         XCTAssertEqual(AudioInputMode.broadcastInternal.title, "Nội Bộ Mọi App")
+
+        // Verify top 2 active lines pack tightly (1-line slots, no wasted 2-line blank gap) and transparency renders cleanly
+        vc.applySizePreset(1)
+        vc.applyFontSize(17)
+        vc.setDisplayMode(.bilingual)
+        vc.applyOpacity(0.0)
+        let compactSnap = vc.layoutSnapshot()
+        let singleEnLineH = ceil(UIFont.systemFont(ofSize: 17, weight: .bold).lineHeight) + 2
+        XCTAssertLessThanOrEqual(compactSnap.enSlotRect.height, singleEnLineH)
+        XCTAssertNotNil(vc.renderPixelBuffer())
+        vc.applyOpacity(0.35)
+        XCTAssertNotNil(vc.renderPixelBuffer())
     }
 }

@@ -737,26 +737,17 @@ final class PiPCaptionContentViewController: UIViewController {
         let viSlotH: CGFloat
         switch displayMode {
         case .bilingual:
-            let minPriorReserve: CGFloat = totalAvailH >= 118 ? 38 : 0
-            let maxActiveZoneH = max(40, totalAvailH - minPriorReserve)
-            if enTwoLineH + activeGap + viTwoLineH <= maxActiveZoneH {
-                enSlotH = enTwoLineH
-                viSlotH = viTwoLineH
-            } else {
-                let usable = max(32, maxActiveZoneH - activeGap)
-                enSlotH = max(min(enLineH, floor(usable * 0.52)), floor(usable * 0.52))
-                viSlotH = max(min(viLineH, usable - enSlotH), usable - enSlotH)
-            }
+            // Reserve exactly 1 crisp line for active original + 1 crisp line for active Vietnamese
+            // so the first 2 lines pack tightly without leaving empty blank rows above history.
+            let usable = max(28, totalAvailH - activeGap)
+            enSlotH = min(enLineH, floor(usable * 0.52))
+            viSlotH = min(viLineH, max(14, usable - enSlotH))
         case .vietnameseOnly:
             enSlotH = 0
-            let minPriorReserve: CGFloat = totalAvailH >= 96 ? 34 : 0
-            let maxActiveZoneH = max(32, totalAvailH - minPriorReserve)
-            viSlotH = min(viTwoLineH, maxActiveZoneH)
+            viSlotH = min(viLineH, max(18, totalAvailH))
         case .originalOnly:
             viSlotH = 0
-            let minPriorReserve: CGFloat = totalAvailH >= 96 ? 34 : 0
-            let maxActiveZoneH = max(32, totalAvailH - minPriorReserve)
-            enSlotH = min(enTwoLineH, maxActiveZoneH)
+            enSlotH = min(enLineH, max(18, totalAvailH))
         }
 
         let enSlotRect = CGRect(x: padX, y: bodyTop, width: contentW, height: enSlotH)
@@ -923,24 +914,24 @@ final class PiPCaptionContentViewController: UIViewController {
         let cardPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: logical), cornerRadius: 12)
         cardPath.addClip()
 
-        if alpha > 0.01 {
+        if alpha > 0.02 {
             bgColor.setFill()
             ctx.fill(CGRect(origin: .zero, size: logical))
+
+            let borderStroke = isLightTheme
+                ? UIColor(red: 148/255, green: 163/255, blue: 184/255, alpha: 0.45 * alpha)
+                : UIColor(white: 1.0, alpha: 0.16 * alpha)
+            let borderPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: logical).insetBy(dx: 0.5, dy: 0.5), cornerRadius: 11.5)
+            borderPath.lineWidth = 1.0
+            borderStroke.setStroke()
+            borderPath.stroke()
+
+            let htBlue = UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: min(1.0, max(0.25, alpha)))
+            htBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: logical.width, height: 2.5))
         }
 
-        let borderStroke = isLightTheme
-            ? UIColor(red: 148/255, green: 163/255, blue: 184/255, alpha: 0.45)
-            : UIColor(white: 1.0, alpha: 0.14)
-        let borderPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: logical).insetBy(dx: 0.5, dy: 0.5), cornerRadius: 11.5)
-        borderPath.lineWidth = 1.0
-        borderStroke.setStroke()
-        borderPath.stroke()
-
-        let htBlue = UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: max(0.35, alpha))
-        htBlue.setFill()
-        ctx.fill(CGRect(x: 0, y: 0, width: logical.width, height: 2.5))
-
-        let shadow = isLightTheme ? NSShadow() : captionTextShadow()
+        let shadow = (isLightTheme && alpha >= 0.55) ? NSShadow() : captionTextShadow()
         let insets = Self.contentInsets(for: logical)
         let padX = insets.left
         let contentW = max(120, logical.width - insets.left - insets.right)
