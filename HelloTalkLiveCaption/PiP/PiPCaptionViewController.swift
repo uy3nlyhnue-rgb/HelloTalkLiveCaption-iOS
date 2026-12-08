@@ -94,7 +94,7 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var sourceBadgeText = "🇺🇸 EN"
     private(set) var confidencePct: Int?
     private var committedHistory: [CaptionEntry] = []
-    private(set) var activeEnText = "HelloTalk Live Caption"
+    private(set) var activeEnText = "Live Caption • Mọi App"
     private(set) var activeViText = "Sẵn sàng nghe & dịch tiếng Việt..."
     private(set) var activeViIsDraft = false
     private(set) var quickReplyText = ""
@@ -1263,9 +1263,13 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     private func startHeartbeat() {
         stopHeartbeat()
         let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 10.0, repeating: 10.0)
+        timer.schedule(deadline: .now() + 6.0, repeating: 6.0)
         timer.setEventHandler { [weak self] in
-            self?.renderAndEnqueueFrame()
+            guard let self = self else { return }
+            if self.isPiPPlayingState, let tb = self.sampleView.ensureControlTimebase() {
+                CMTimebaseSetRate(tb, rate: 1.0)
+            }
+            self.renderAndEnqueueFrame()
         }
         heartbeatTimer = timer
         timer.resume()

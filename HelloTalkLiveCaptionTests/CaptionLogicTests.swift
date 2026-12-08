@@ -590,5 +590,6 @@ final class CaptionLogicTests: XCTestCase {
         wait(for: [expDark], timeout: 1.0)
         XCTAssertEqual(vc.currentThemeIndex, 2)
         XCTAssertNotNil(vc.renderPixelBuffer())
+        XCTAssertEqual(AudioInputMode.broadcastInternal.title, "Nội Bộ Mọi App")
     }
 }

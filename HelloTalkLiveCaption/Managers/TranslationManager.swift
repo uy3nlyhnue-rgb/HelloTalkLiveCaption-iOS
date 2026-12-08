@@ -436,7 +436,7 @@ final class TranslationManager {
             ctxBlock += "Tên riêng/thuật ngữ giữ nguyên, dùng nhất quán: " + glossary.suffix(12).joined(separator: ", ") + "\n"
         }
         let prompt = """
-        Dịch câu hội thoại HelloTalk sau sang tiếng Việt tự nhiên (xưng hô mình - bạn, ngắn gọn đúng ngữ cảnh nói).
+        Dịch câu nói/nội dung sau sang tiếng Việt tự nhiên, ngắn gọn và sát ngữ cảnh (hội thoại, video, họp hoặc livestream).
         \(ctxBlock)Câu gốc (\(sourceLanguage.displayNameVi)): "\(sourceText)"
         Bản nháp NMT: "\(draftVietnamese)"
         Chỉ trả về DUY NHẤT 1 câu tiếng Việt hoàn chỉnh, không giải thích, không ngoặc kép.
@@ -505,10 +505,10 @@ final class TranslationManager {
 
         let codes = poolLanguages.filter { !$0.isAuto }.map { $0.translateCode }.joined(separator: ", ")
         let prompt = """
-        Listen to this short HelloTalk voice clip.
+        Listen to this short audio clip from any live app (video, call, podcast, or conversation).
         1. Identify the primary spoken language code (prefer one of: \(codes); if silent/noise reply EMPTY).
         2. Transcribe accurately in the original script.
-        3. Translate naturally into conversational Vietnamese (xưng mình - bạn).
+        3. Translate naturally into clear, idiomatic Vietnamese matching the speaker's tone.
         Return ONLY valid JSON: {"lang":"<code>","text":"<transcript>","vi":"<vietnamese>"}
         """
 

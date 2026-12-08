@@ -138,7 +138,7 @@ final class QuickReplyGenerator {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         let prompt = """
-        You are a HelloTalk Voice Room assistant for a Vietnamese learner. Other speaker said: "\(sentence)".
+        You are a live conversation assistant for a Vietnamese learner (works across voice rooms, calls, and chat apps). Other speaker said: "\(sentence)".
         Return ONLY a JSON array of 3 short natural replies (under 10 words each):
         [{"en":"...","ph":"easy Vietnamese phonetic","vi":"short Vietnamese meaning"}]
         """

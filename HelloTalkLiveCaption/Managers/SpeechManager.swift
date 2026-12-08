@@ -14,7 +14,7 @@ enum AudioInputMode: Int, CaseIterable {
         switch self {
         case .speakerA2DP: return "Mic iPhone (A2DP)"
         case .bluetoothHfpMic: return "Mic Bluetooth"
-        case .broadcastInternal: return "Nội Bộ Bluetooth"
+        case .broadcastInternal: return "Nội Bộ Mọi App"
         }
     }
 }
@@ -242,6 +242,7 @@ final class SpeechManager: NSObject {
         nc.addObserver(self, selector: #selector(handleAudioInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleRouteChange(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleSecondaryAudioHint(_:)), name: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleEngineConfigurationChange(_:)), name: .AVAudioEngineConfigurationChange, object: audioEngine)
         registerDarwinBroadcastObservers()
     }
 
@@ -1190,6 +1191,15 @@ final class SpeechManager: NSObject {
             let speechIdle = now.timeIntervalSince(self.lastSpeechCallbackTime)
             self.audioLock.unlock()
 
+            // Keep background PiP & Broadcast alive across app switches (YouTube/TikTok/Safari/Zoom/etc.)
+            if self.inputMode == .broadcastInternal && self.silentKeepAlivePlayer?.isPlaying != true {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, self.isListening, self.inputMode == .broadcastInternal, !self.isVietnamesePttActive else { return }
+                    try? self.configureAudioSession(forVietnamesePtt: false)
+                    self.startSilentKeepAlive()
+                }
+            }
+
             // Renew cleanly every 28s OR if audio has been active while SFSpeechRecognizer stalled >= 8s
             let periodicDue = age >= 28.0
             let silentStall = (audioIdle < 3.0 && speechIdle >= 8.0 && age >= 8.0)
@@ -1415,6 +1425,14 @@ final class SpeechManager: NSObject {
         }
     }
 
+    @objc private func handleEngineConfigurationChange(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isListening else { return }
+            guard self.inputMode != .broadcastInternal || self.isVietnamesePttActive else { return }
+            self.reconfigureMicCaptureWithRetry(allowRetry: true)
+        }
+    }
+
     @objc private func handleAudioInterruption(_ notification: Notification) {
         guard let info = notification.userInfo,
               let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -1423,7 +1441,7 @@ final class SpeechManager: NSObject {
         if type == .began && isListening {
             if inputMode != .broadcastInternal {
                 DispatchQueue.main.async { [weak self] in
-                    self?.onError?("Micro bị ứng dụng khác (HelloTalk VoIP) chiếm quyền. Hãy dùng 'Nội Bộ Bluetooth' + Bật Truyền Phát!")
+                    self?.onError?("Micro bị ứng dụng đang mở chiếm quyền. Hãy chuyển sang 'Nội Bộ Mọi App' + Bật Truyền Phát!")
                 }
             }
         } else if type == .ended && isListening {
@@ -1521,9 +1539,9 @@ final class SpeechManager: NSObject {
                     } else if cfName.hasSuffix("ipc.tcp") {
                         mapped = "✓ Extension đã nối TCP cục bộ! Đang chờ âm thanh..."
                     } else if cfName.hasSuffix("audio.active") {
-                        mapped = "✓ Đã thu âm thanh nội bộ HelloTalk (.audioApp)!"
+                        mapped = "✓ Đã thu âm thanh nội bộ từ ứng dụng đang phát!"
                     } else if cfName.hasSuffix("audio.silent") {
-                        mapped = "⚠ Extension chạy nhưng HelloTalk VoIP gửi 0dB qua Bluetooth. Hãy thử Loa ngoài + Mic iPhone!"
+                        mapped = "⚠ App đang phát im lặng hoặc bật DRM (Netflix/Apple TV+). Thử phát video hoặc dùng Mic iPhone!"
                     } else {
                         mapped = "📡 Extension đã kết nối UDP OK! Đang chờ âm thanh..."
                     }

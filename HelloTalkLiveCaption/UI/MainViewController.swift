@@ -276,7 +276,7 @@ final class MainViewController: UIViewController {
 
     private let titleLabel: UILabel = {
         let l = UILabel()
-        l.text = "HT Live"
+        l.text = "Live Caption"
         l.textColor = HTTheme.textPrimary
         l.font = UIFont.systemFont(ofSize: 16, weight: .bold)
         return l
@@ -371,7 +371,7 @@ final class MainViewController: UIViewController {
 
     private let broadcastHintLabel: UILabel = {
         let l = UILabel()
-        l.text = "📡 Thu âm nội bộ Soundcore R50i NC:"
+        l.text = "📡 Thu âm nội bộ mọi app (YouTube, TikTok, Zoom, HelloTalk...):"
         l.textColor = HTTheme.amber
         l.font = UIFont.systemFont(ofSize: 11, weight: .medium)
         l.numberOfLines = 2
@@ -1361,7 +1361,7 @@ final class MainViewController: UIViewController {
         let replyTarget = lang.pttTargetLanguage
         let alert = UIAlertController(
             title: "⌨️ Dịch chữ nhanh (\(SpeechManager.shared.currentAutoBadge) ⇄ 🇻🇳)",
-            message: "Gõ hoặc dán câu tiếng Việt (để trả lời) hoặc câu ngoại ngữ vừa copy từ HelloTalk:",
+            message: "Gõ hoặc dán câu tiếng Việt (để trả lời) hoặc câu ngoại ngữ vừa copy từ bất kỳ app nào:",
             preferredStyle: .alert
         )
         alert.addTextField { tf in
@@ -1404,15 +1404,17 @@ final class MainViewController: UIViewController {
 
     private func showBluetoothChecklist() {
         let msg = """
-        Cho iPhone 14 Plus + Soundcore R50i NC khi mở HelloTalk:
+        Dùng phụ đề trực tiếp (PiP) trên MỌI ỨNG DỤNG (YouTube, TikTok, Safari, Facebook, Zoom, Discord, HelloTalk...):
 
-        1️⃣ Kết nối Soundcore R50i NC → chọn 'Nội Bộ Bluetooth' → bấm 'CC Bật Live (PiP)' → '📡 Bật Truyền Phát'.
-        2️⃣ Nói Việt → Anh + xem Cách phát âm NGAY TRONG KHUNG PIP (không cần rời HelloTalk!):
-           • Bấm nút giữa ▶ trên khung PiP (khi bật chip 'PiP:🎙Việt') → nói Tiếng Việt → ngừng 1.8s (hoặc bấm ▶ lần nữa) → PiP tự dịch & hiện dòng 🗣 Đọc tiếng Việt!
-           • Hoặc dùng Nút Home ảo 'AssistiveTouch' / 'Chạm mặt sau 2 lần' gán Phím tắt 'Nói Việt Live'.
-           • Có thể chụm/phóng 2 ngón trực tiếp trên khung PiP hoặc kéo 2 thanh Rộng/Cao để chỉnh khung PiP tùy ý.
+        1️⃣ Mọi app video / họp / học ngoại ngữ (kể cả khi đeo tai nghe Bluetooth):
+           • Mở ⚙️ Cài đặt → chọn 'Nội Bộ Mọi App' → bấm 'CC Bật Live (PiP)' → '📡 Bật Truyền Phát' → chuyển sang app bạn muốn xem/nghe.
+        2️⃣ App chặn ghi âm DRM (Netflix, Apple TV+) hoặc khi mở loa ngoài:
+           • Chọn 'Mic iPhone (A2DP)' để thu tiếng trực tiếp từ loa.
+        3️⃣ Nói Việt → Anh + xem phiên âm NGAY TRÊN KHUNG PIP ở bất kỳ app nào:
+           • Bấm nút giữa ▶ trên khung PiP (khi bật chip 'PiP:🎙Việt') → nói Tiếng Việt → ngừng 1.8s (hoặc bấm ▶ lần nữa).
+           • Có thể chụm/phóng 2 ngón trực tiếp trên khung PiP để phóng to/thu nhỏ.
         """
-        let alert = UIAlertController(title: "🎧 Hướng dẫn Bluetooth & Nói Việt nhanh", message: msg, preferredStyle: .alert)
+        let alert = UIAlertController(title: "🎧 Hướng dẫn dùng cho Mọi App", message: msg, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Đã hiểu", style: .default))
         present(alert, animated: true)
     }
