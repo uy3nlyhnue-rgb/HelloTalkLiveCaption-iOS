@@ -112,14 +112,6 @@ final class QuickReplyGenerator {
                 QuickReply(english: "Take care! Catch you later.", phonetic: "Tếch ke! Két du lây-tơ", vietnamese: "Giữ gìn sức khỏe! Hẹn gặp lại nhé.")
             ]
         }
-        if s.hasSuffix("?") {
-            return [
-                QuickReply(english: "That's a great question! Let me think...", phonetic: "Đát-s ơ grết quét-trần!", vietnamese: "Câu hỏi hay đấy! Để mình nghĩ chút..."),
-                QuickReply(english: "Yes, definitely! What about you?", phonetic: "Yét-s, đe-phơ-nịt-li!", vietnamese: "Có chứ, chắc chắn rồi! Còn bạn?"),
-                QuickReply(english: "Could you repeat that a bit slower?", phonetic: "Cút du rì-pít slâu-ơ?", vietnamese: "Bạn nói lại chậm hơn chút được không?")
-            ]
-        }
-
         if containsAny(combined, ["food", "eat", "dinner", "lunch", "coffee", "restaurant", "delicious", "hungry", "cook"]) {
             return [
                 QuickReply(english: "That sounds delicious! I'd love to try it.", phonetic: "Đát sao-z đi-li-shớt! Ai-đờ lớp tu trai ít", vietnamese: "Nghe ngon quá! Mình rất muốn thử."),
@@ -132,6 +124,13 @@ final class QuickReplyGenerator {
                 QuickReply(english: "Sounds like a fun plan! Enjoy your time.", phonetic: "Sao-z lai-k ơ phăn pờ-len! In-gioi do tham", vietnamese: "Nghe kế hoạch vui đấy! Chúc bạn chơi vui nhé."),
                 QuickReply(english: "I'm just relaxing at home this weekend.", phonetic: "Am chớt ri-lác-xing ét hôm đít uých-ken", vietnamese: "Cuối tuần này mình chỉ nghỉ ngơi ở nhà thôi."),
                 QuickReply(english: "Hope the weather stays nice for you!", phonetic: "Hốp đơ ue-đơ xờ-tây nai-xờ pho du!", vietnamese: "Hy vọng thời tiết sẽ đẹp cho bạn nhé!")
+            ]
+        }
+        if s.hasSuffix("?") {
+            return [
+                QuickReply(english: "That's a great question! Let me think...", phonetic: "Đát-s ơ grết quét-trần!", vietnamese: "Câu hỏi hay đấy! Để mình nghĩ chút..."),
+                QuickReply(english: "Yes, definitely! What about you?", phonetic: "Yét-s, đe-phơ-nịt-li!", vietnamese: "Có chứ, chắc chắn rồi! Còn bạn?"),
+                QuickReply(english: "Could you repeat that a bit slower?", phonetic: "Cút du rì-pít slâu-ơ?", vietnamese: "Bạn nói lại chậm hơn chút được không?")
             ]
         }
         return [
