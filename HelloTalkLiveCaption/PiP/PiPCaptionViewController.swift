@@ -92,6 +92,7 @@ final class PiPCaptionContentViewController: UIViewController {
 
     private(set) var routeBadgeText = "🎧 Sẵn sàng"
     private(set) var sourceBadgeText = "🇺🇸 EN"
+    private(set) var confidencePct: Int?
     private var committedHistory: [CaptionEntry] = []
     private(set) var activeEnText = "HelloTalk Live Caption"
     private(set) var activeViText = "Sẵn sàng nghe & dịch tiếng Việt..."
@@ -219,6 +220,12 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
+    func syncSystemAppearance(isLight: Bool, preferredDarkTheme: Int) {
+        let nextIndex = isLight ? 4 : (preferredDarkTheme % 4)
+        guard currentThemeIndex != nextIndex else { return }
+        applyTheme(nextIndex)
+    }
+
     func applyOpacity(_ opacity: CGFloat) {
         currentOpacity = Self.clampOpacity(opacity)
         DispatchQueue.main.async { [weak self] in
@@ -263,7 +270,19 @@ final class PiPCaptionContentViewController: UIViewController {
     func setSourceBadge(_ badge: String) {
         DispatchQueue.main.async { [weak self] in
             self?.sourceBadgeText = badge
+            self?.confidencePct = nil
             self?.onStateUpdated?()
+        }
+    }
+
+    /// Compact recognition confidence shown next to the language flag (updates only on >=5 point change to avoid flicker).
+    func setRecognitionConfidence(_ value: Double) {
+        let pct = min(100, max(0, Int((value * 100).rounded())))
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if let old = self.confidencePct, abs(old - pct) < 5 { return }
+            self.confidencePct = pct
+            self.onStateUpdated?()
         }
     }
 
@@ -870,35 +889,58 @@ final class PiPCaptionContentViewController: UIViewController {
         let bgColor: UIColor
         let origColor: UIColor
         let viColor: UIColor
-        switch currentThemeIndex % 4 {
+        let mutedColor: UIColor
+        let isLightTheme = (currentThemeIndex % 5 == 4)
+        switch currentThemeIndex % 5 {
         case 1:
             bgColor = UIColor(red: 12/255, green: 16/255, blue: 26/255, alpha: alpha)
             origColor = UIColor(red: 253/255, green: 224/255, blue: 71/255, alpha: 1.0)
             viColor = UIColor(red: 226/255, green: 232/255, blue: 240/255, alpha: 1.0)
+            mutedColor = UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1.0)
         case 2:
             bgColor = UIColor(white: 0.04, alpha: alpha)
             origColor = .white
             viColor = UIColor(red: 103/255, green: 232/255, blue: 249/255, alpha: 1.0)
+            mutedColor = UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1.0)
         case 3:
             bgColor = UIColor(red: 8/255, green: 11/255, blue: 18/255, alpha: alpha)
             origColor = .white
             viColor = UIColor(red: 253/255, green: 224/255, blue: 71/255, alpha: 1.0)
+            mutedColor = UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1.0)
+        case 4:
+            bgColor = UIColor(red: 248/255, green: 250/255, blue: 252/255, alpha: alpha)
+            origColor = UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1.0)
+            viColor = UIColor(red: 3/255, green: 105/255, blue: 161/255, alpha: 1.0)
+            mutedColor = UIColor(red: 71/255, green: 85/255, blue: 105/255, alpha: 1.0)
         default:
             bgColor = UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: alpha)
             origColor = .white
             viColor = UIColor(red: 56/255, green: 189/255, blue: 248/255, alpha: 1.0)
+            mutedColor = UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1.0)
         }
+
+        // Soft rounded card (12pt corners) with subtle border highlight
+        let cardPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: logical), cornerRadius: 12)
+        cardPath.addClip()
 
         if alpha > 0.01 {
             bgColor.setFill()
             ctx.fill(CGRect(origin: .zero, size: logical))
         }
 
+        let borderStroke = isLightTheme
+            ? UIColor(red: 148/255, green: 163/255, blue: 184/255, alpha: 0.45)
+            : UIColor(white: 1.0, alpha: 0.14)
+        let borderPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: logical).insetBy(dx: 0.5, dy: 0.5), cornerRadius: 11.5)
+        borderPath.lineWidth = 1.0
+        borderStroke.setStroke()
+        borderPath.stroke()
+
         let htBlue = UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: max(0.35, alpha))
         htBlue.setFill()
         ctx.fill(CGRect(x: 0, y: 0, width: logical.width, height: 2.5))
 
-        let shadow = captionTextShadow()
+        let shadow = isLightTheme ? NSShadow() : captionTextShadow()
         let insets = Self.contentInsets(for: logical)
         let padX = insets.left
         let contentW = max(120, logical.width - insets.left - insets.right)
@@ -925,14 +967,14 @@ final class PiPCaptionContentViewController: UIViewController {
             ]
         ).draw(in: CGRect(x: ccRect.minX, y: ccRect.minY + 1, width: ccRect.width, height: 12))
 
-        let statusText = Self.normalizeWrappableText("\(sourceBadgeText)⇄🇻🇳 • \(displayMode.title) • \(routeBadgeText)")
+        let statusText = Self.normalizeWrappableText("\(sourceBadgeText)\(confidencePct.map { " \($0)%" } ?? "")⇄🇻🇳 • \(displayMode.title) • \(routeBadgeText)")
         NSAttributedString(
             string: statusText,
             attributes: [
                 .font: UIFont.systemFont(ofSize: 10.5, weight: .semibold),
                 .foregroundColor: isPausedState
                     ? UIColor(red: 248/255, green: 113/255, blue: 113/255, alpha: 1.0)
-                    : UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 1.0),
+                    : mutedColor,
                 .shadow: shadow,
                 .paragraphStyle: headerStyle
             ]
@@ -1048,7 +1090,7 @@ final class PiPCaptionContentViewController: UIViewController {
                     string: Self.normalizeWrappableText(entry.orig),
                     attributes: [
                         .font: smallOrigFont,
-                        .foregroundColor: UIColor(red: 203/255, green: 213/255, blue: 225/255, alpha: 0.90),
+                        .foregroundColor: mutedColor.withAlphaComponent(0.92),
                         .shadow: shadow,
                         .paragraphStyle: priorParagraphStyle
                     ]

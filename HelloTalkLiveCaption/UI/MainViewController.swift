@@ -764,6 +764,10 @@ final class MainViewController: UIViewController {
         langButton.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
         pttButton.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
         wordTooltipBar.layer.borderColor = HTTheme.htBlue.withAlphaComponent(0.4).cgColor
+        PiPManager.shared.contentVC.syncSystemAppearance(
+            isLight: tc.userInterfaceStyle == .light,
+            preferredDarkTheme: themeIndex % 4
+        )
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -1138,6 +1142,9 @@ final class MainViewController: UIViewController {
                 self.pttBannerLabel.text = "🌐 Tự nhận dạng: \(detectedLang.shortBadge) (\(detectedLang.displayNameVi)) → Tiếng Việt"
             }
         }
+        SpeechManager.shared.onRecognitionConfidence = { conf in
+            PiPManager.shared.contentVC.setRecognitionConfidence(conf)
+        }
         transcriptScroll.delegate = self
         scrollToLatestButton.addTarget(self, action: #selector(onScrollToLatestTapped), for: .touchUpInside)
         SpeechManager.shared.onSpeakerTurnPause = { [weak self] in
@@ -1411,7 +1418,7 @@ final class MainViewController: UIViewController {
     }
 
     @objc private func onThemeTapped() {
-        themeIndex = (themeIndex + 1) % 4
+        themeIndex = (themeIndex + 1) % 5
         UserDefaults.standard.set(themeIndex, forKey: "pip_theme_idx")
         PiPManager.shared.contentVC.applyTheme(themeIndex)
     }

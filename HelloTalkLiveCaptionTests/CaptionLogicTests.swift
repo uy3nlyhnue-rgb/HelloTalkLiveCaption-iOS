@@ -569,4 +569,26 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertEqual(wav.count, 44 + 1600 * 2)
         XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
     }
+
+    func testPiPLightThemeAndConfidenceBadge() {
+        let vc = PiPCaptionContentViewController()
+        let exp = expectation(description: "sync light & confidence")
+        vc.syncSystemAppearance(isLight: true, preferredDarkTheme: 0)
+        vc.setSourceBadge("🌐→🇺🇸 EN")
+        vc.setRecognitionConfidence(0.92)
+        DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 1.0)
+
+        XCTAssertEqual(vc.currentThemeIndex, 4)
+        XCTAssertEqual(vc.confidencePct, 92)
+        XCTAssertNotNil(vc.renderPixelBuffer())
+        XCTAssertNotNil(vc.renderPreviewImage())
+
+        let expDark = expectation(description: "sync dark theme")
+        vc.syncSystemAppearance(isLight: false, preferredDarkTheme: 2)
+        DispatchQueue.main.async { expDark.fulfill() }
+        wait(for: [expDark], timeout: 1.0)
+        XCTAssertEqual(vc.currentThemeIndex, 2)
+        XCTAssertNotNil(vc.renderPixelBuffer())
+    }
 }

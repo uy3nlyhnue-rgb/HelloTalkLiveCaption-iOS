@@ -232,6 +232,7 @@ final class SpeechManager: NSObject {
     var onRouteChanged: ((String) -> Void)?
     var onSignalLevel: ((Float, Int) -> Void)? // (level 0..1, broadcastPacketCount)
     var onDetectedLanguageChanged: ((SourceLanguage) -> Void)?
+    var onRecognitionConfidence: ((Double) -> Void)?
     var onSystemNotice: ((String) -> Void)?
     var onError: ((String) -> Void)?
 
@@ -1126,6 +1127,9 @@ final class SpeechManager: NSObject {
                     }
                 } else if !self.isPaused {
                     let avgConf = Self.averageConfidence(of: res.bestTranscription)
+                    if avgConf > 0 {
+                        DispatchQueue.main.async { self.onRecognitionConfidence?(avgConf) }
+                    }
                     let activeLang = self.effectiveSourceLanguage
                     let candidate = AutoLanguageDetector.RecognitionCandidate(
                         language: activeLang,
