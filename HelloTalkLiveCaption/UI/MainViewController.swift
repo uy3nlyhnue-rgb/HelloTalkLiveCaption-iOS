@@ -5,16 +5,25 @@ import ReplayKit
 final class MainViewController: UIViewController {
 
     private struct HTTheme {
-        static let bgPrimary = UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1.0)     // #0F172A Slate 950
-        static let surface = UIColor(red: 30/255, green: 41/255, blue: 59/255, alpha: 1.0)       // #1E293B Slate 800
-        static let elevated = UIColor(red: 39/255, green: 53/255, blue: 73/255, alpha: 1.0)      // #273549
-        static let border = UIColor(red: 51/255, green: 65/255, blue: 85/255, alpha: 1.0)        // #334155
-        static let htBlue = UIColor(red: 29/255, green: 155/255, blue: 240/255, alpha: 1.0)      // #1D9BF0 HelloTalk Blue
-        static let skyCyan = UIColor(red: 56/255, green: 189/255, blue: 248/255, alpha: 1.0)     // #38BDF8
-        static let greenLive = UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 1.0)   // #10B981
-        static let amber = UIColor(red: 251/255, green: 191/255, blue: 36/255, alpha: 1.0)       // #FBBF24
-        static let coral = UIColor(red: 248/255, green: 113/255, blue: 113/255, alpha: 1.0)      // #F87171
-        static let textMuted = UIColor(red: 148/255, green: 163/255, blue: 184/255, alpha: 1.0)  // #94A3B8
+        static func rgb(_ r: Int, _ g: Int, _ b: Int) -> UIColor {
+            UIColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1.0)
+        }
+        static func dyn(_ light: UIColor, _ dark: UIColor) -> UIColor {
+            UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+        }
+        // Adaptive light / dark palette (follows iOS appearance unless overridden in Settings)
+        static let bgPrimary = dyn(rgb(244, 246, 250), rgb(15, 23, 42))
+        static let surface = dyn(rgb(255, 255, 255), rgb(30, 41, 59))
+        static let elevated = dyn(rgb(234, 240, 248), rgb(39, 53, 73))
+        static let border = dyn(rgb(213, 220, 232), rgb(51, 65, 85))
+        static let htBlue = rgb(29, 155, 240)                                  // HelloTalk Blue
+        static let skyCyan = dyn(rgb(2, 132, 199), rgb(56, 189, 248))
+        static let greenLive = dyn(rgb(5, 150, 105), rgb(16, 185, 129))
+        static let amber = dyn(rgb(180, 83, 9), rgb(251, 191, 36))
+        static let coral = dyn(rgb(220, 38, 38), rgb(248, 113, 113))
+        static let textMuted = dyn(rgb(100, 116, 139), rgb(148, 163, 184))
+        static let textPrimary = dyn(rgb(15, 23, 42), rgb(248, 250, 252))
+        static let bubbleMine = dyn(rgb(224, 242, 254), rgb(18, 48, 74))
     }
 
     private struct TranscriptTurn {
@@ -35,9 +44,12 @@ final class MainViewController: UIViewController {
         private let viLabel: UILabel?
         private let viFont: UIFont
         private let viColor: UIColor
+        private let bubble = UIView()
+        private let isRightBubble: Bool
 
         init(turn: TranscriptTurn, displayMode: CaptionDisplayMode, sourceBadge: String, onWordTapTarget: Any?, onWordTapAction: Selector) {
             self.turnId = turn.id
+            self.isRightBubble = turn.speakerTag.hasSuffix("B")
             self.speakerTag = turn.speakerTag
             self.viFont = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 15.5 : 14, weight: .medium)
             self.viColor = HTTheme.skyCyan
@@ -85,7 +97,7 @@ final class MainViewController: UIViewController {
                     string: PiPCaptionContentViewController.normalizeWrappableText(turn.english),
                     attributes: [
                         .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
-                        .foregroundColor: UIColor.white,
+                        .foregroundColor: HTTheme.textPrimary,
                         .paragraphStyle: cardParagraph
                     ]
                 )
@@ -110,23 +122,53 @@ final class MainViewController: UIViewController {
             self.viLabel = createdViLabel
             super.init(frame: .zero)
 
-            backgroundColor = HTTheme.surface
-            layer.cornerRadius = 12
-            layer.borderWidth = 1
-            layer.borderColor = HTTheme.border.cgColor
-
-            addSubview(col)
-            NSLayoutConstraint.activate([
-                col.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-                col.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
-                col.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-                col.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
-            ])
+            // Chat-bubble layout: speaker A on the left, speaker B on the right
+            backgroundColor = .clear
+            bubble.translatesAutoresizingMaskIntoConstraints = false
+            bubble.backgroundColor = isRightBubble ? HTTheme.bubbleMine : HTTheme.surface
+            bubble.layer.cornerRadius = 16
+            bubble.layer.borderWidth = 1
+            bubble.layer.maskedCorners = isRightBubble
+                ? [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner]
+                : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMinYCorner]
+            addSubview(bubble)
+            bubble.addSubview(col)
+            var bubbleConstraints: [NSLayoutConstraint] = [
+                bubble.topAnchor.constraint(equalTo: topAnchor),
+                bubble.bottomAnchor.constraint(equalTo: bottomAnchor),
+                col.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9),
+                col.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -9),
+                col.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 12),
+                col.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -12)
+            ]
+            if isRightBubble {
+                bubbleConstraints.append(bubble.trailingAnchor.constraint(equalTo: trailingAnchor))
+                bubbleConstraints.append(bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 40))
+            } else {
+                bubbleConstraints.append(bubble.leadingAnchor.constraint(equalTo: leadingAnchor))
+                bubbleConstraints.append(bubble.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -40))
+            }
+            NSLayoutConstraint.activate(bubbleConstraints)
+            refreshBubbleBorder()
             updateVietnamese(turn.vietnamese, isDraft: turn.isDraft)
         }
 
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
+        }
+
+        private func refreshBubbleBorder() {
+            bubble.layer.borderColor = HTTheme.border.resolvedColor(with: traitCollection).cgColor
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            refreshBubbleBorder()
+        }
+
+        override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+            super.traitCollectionDidChange(previousTraitCollection)
+            refreshBubbleBorder()
         }
 
         func updateSourceAndTranslation(sourceText: String, vietnamese: String, sourceBadge: String) {
@@ -137,7 +179,7 @@ final class MainViewController: UIViewController {
                     string: PiPCaptionContentViewController.normalizeWrappableText(sourceText),
                     attributes: [
                         .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
-                        .foregroundColor: UIColor.white,
+                        .foregroundColor: HTTheme.textPrimary,
                         .paragraphStyle: cardParagraph
                     ]
                 )
@@ -235,7 +277,7 @@ final class MainViewController: UIViewController {
     private let titleLabel: UILabel = {
         let l = UILabel()
         l.text = "HT Live"
-        l.textColor = .white
+        l.textColor = HTTheme.textPrimary
         l.font = UIFont.systemFont(ofSize: 16, weight: .bold)
         return l
     }()
@@ -243,7 +285,7 @@ final class MainViewController: UIViewController {
     private let langButton: UIButton = {
         let b = UIButton(type: .system)
         b.setTitle("🇺🇸 EN ▾", for: .normal)
-        b.setTitleColor(.white, for: .normal)
+        b.setTitleColor(HTTheme.textPrimary, for: .normal)
         b.backgroundColor = HTTheme.surface
         b.layer.cornerRadius = 8
         b.layer.borderWidth = 1
@@ -429,12 +471,20 @@ final class MainViewController: UIViewController {
         return s
     }()
 
-    private lazy var btnTheme = makeChipBtn("🎨", color: .white)
+    private let settingsButton: UIButton = {
+        let b = UIButton(type: .system)
+        b.setTitle("⚙️", for: .normal)
+        b.tintColor = HTTheme.textPrimary
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        return b
+    }()
+
+    private lazy var btnTheme = makeChipBtn("🎨", color: HTTheme.textPrimary)
     private lazy var btnFilter = makeChipBtn("🧹 Lọc", color: HTTheme.skyCyan)
     private lazy var btnAutoSpeak = makeChipBtn("🔊 Mẫu", color: HTTheme.textMuted)
     private lazy var btnPipAction = makeChipBtn("PiP:🎙Việt", color: HTTheme.greenLive)
-    private lazy var btnPause = makeChipBtn("⏸", color: .white)
-    private lazy var btnCopyAll = makeChipBtn("📋", color: .white)
+    private lazy var btnPause = makeChipBtn("⏸", color: HTTheme.textPrimary)
+    private lazy var btnCopyAll = makeChipBtn("📋", color: HTTheme.textPrimary)
     private lazy var btnClear = makeChipBtn("🗑", color: HTTheme.coral)
 
     // Font Slider
@@ -580,7 +630,7 @@ final class MainViewController: UIViewController {
 
     private let wordTooltipLabel: UILabel = {
         let l = UILabel()
-        l.textColor = .white
+        l.textColor = HTTheme.textPrimary
         l.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
         l.numberOfLines = 2
         return l
@@ -676,7 +726,7 @@ final class MainViewController: UIViewController {
     private let pttButton: UIButton = {
         let b = UIButton(type: .system)
         b.setTitle("🎙 Việt→Anh", for: .normal)
-        b.setTitleColor(.white, for: .normal)
+        b.setTitleColor(HTTheme.textPrimary, for: .normal)
         b.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .bold)
         b.backgroundColor = HTTheme.elevated
         b.layer.cornerRadius = 22
@@ -694,6 +744,63 @@ final class MainViewController: UIViewController {
         setupLayout()
         wireLogic()
         updateRouteIndicator()
+        applyUIStyle(UserDefaults.standard.integer(forKey: "ui_style"))
+        refreshThemeLayers()
+    }
+
+    // MARK: - Light / Dark Appearance
+
+    private func applyUIStyle(_ index: Int) {
+        let style: UIUserInterfaceStyle = index == 1 ? .light : (index == 2 ? .dark : .unspecified)
+        overrideUserInterfaceStyle = style
+        presentedViewController?.overrideUserInterfaceStyle = style
+        refreshThemeLayers()
+    }
+
+    private func refreshThemeLayers() {
+        let tc = traitCollection
+        previewContainer.layer.borderColor = HTTheme.htBlue.withAlphaComponent(0.45).cgColor
+        transcriptScroll.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
+        langButton.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
+        pttButton.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
+        wordTooltipBar.layer.borderColor = HTTheme.htBlue.withAlphaComponent(0.4).cgColor
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        refreshThemeLayers()
+    }
+
+    // MARK: - Settings Bottom Sheet
+
+    @objc private func onSettingsTapped() {
+        let linksRow = UIStackView(arrangedSubviews: [apiKeyButton, helpButton])
+        linksRow.axis = .horizontal
+        linksRow.spacing = 16
+        linksRow.distribution = .fillEqually
+        let items: [(title: String?, view: UIView)] = [
+            ("Nguồn âm thanh", audioModeSegment),
+            (nil, signalMeterRow),
+            (nil, broadcastRow),
+            ("Kiểu hiển thị", displayModeSegment),
+            ("Công cụ nhanh", controlStrip),
+            ("Cỡ chữ", fontSliderRow),
+            ("Khung PiP", pipCustomizeRow),
+            (nil, pipCustomSizeRow),
+            ("Gợi ý trả lời nhanh", quickReplyScroll),
+            ("Khác (Gemini Key / Hướng dẫn)", linksRow)
+        ]
+        let sheet = SettingsSheetViewController(items: items, styleIndex: UserDefaults.standard.integer(forKey: "ui_style"))
+        sheet.onStyleChanged = { [weak self] idx in
+            UserDefaults.standard.set(idx, forKey: "ui_style")
+            self?.applyUIStyle(idx)
+        }
+        sheet.overrideUserInterfaceStyle = overrideUserInterfaceStyle
+        if let sp = sheet.sheetPresentationController {
+            sp.detents = [.medium(), .large()]
+            sp.prefersGrabberVisible = true
+        }
+        present(sheet, animated: true)
     }
 
     override func viewDidLayoutSubviews() {
@@ -712,8 +819,6 @@ final class MainViewController: UIViewController {
         }
         lastTranscriptScrollBoundsSize = currentSize
     }
-
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     private func makeChipBtn(_ title: String, color: UIColor) -> UIButton {
         let b = UIButton(type: .system)
@@ -810,7 +915,7 @@ final class MainViewController: UIViewController {
         wordTooltipLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         wordTooltipLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        [ccBadgeLabel, titleLabel, langButton, textTranslateButton, vocabButton, apiKeyButton, helpButton].forEach {
+        [ccBadgeLabel, titleLabel, langButton, textTranslateButton, vocabButton, settingsButton].forEach {
             headerStack.addArrangedSubview($0)
         }
 
@@ -867,15 +972,13 @@ final class MainViewController: UIViewController {
         [wordTooltipLabel, btnSpeakWord, btnSaveWord, btnCloseTooltip].forEach {
             wordTooltipBar.addArrangedSubview($0)
         }
-
-        [audioModeSegment, signalMeterRow, broadcastRow, displayModeSegment, controlStrip, fontSliderRow, pipCustomizeRow, pipCustomSizeRow, wordTooltipBar].forEach {
-            controlsStack.addArrangedSubview($0)
-        }
+        // Main screen keeps only the word lookup card in the dynamic stack (collapses when hidden).
+        controlsStack.addArrangedSubview(wordTooltipBar)
 
         actionRow.addArrangedSubview(toggleButton)
         actionRow.addArrangedSubview(pttButton)
 
-        [headerStack, previewContainer, controlsStack, transcriptScroll, scrollToLatestButton, quickReplyScroll, pttBannerLabel, actionRow].forEach {
+        [headerStack, previewContainer, controlsStack, transcriptScroll, scrollToLatestButton, pttBannerLabel, actionRow].forEach {
             view.addSubview($0)
         }
 
@@ -896,10 +999,10 @@ final class MainViewController: UIViewController {
             headerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             headerStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
-            previewContainer.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 6),
+            previewContainer.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 8),
             previewContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             previewContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            previewContainer.heightAnchor.constraint(equalToConstant: 122),
+            previewContainer.heightAnchor.constraint(equalToConstant: 92),
 
             controlsStack.topAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: 6),
             controlsStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
@@ -910,6 +1013,7 @@ final class MainViewController: UIViewController {
             controlStrip.heightAnchor.constraint(equalToConstant: 30),
             pipCustomizeRow.heightAnchor.constraint(equalToConstant: 28),
             pipCustomSizeRow.heightAnchor.constraint(equalToConstant: 26),
+            quickReplyScroll.heightAnchor.constraint(equalToConstant: 48),
 
             transcriptScroll.topAnchor.constraint(equalTo: controlsStack.bottomAnchor, constant: 6),
             transcriptScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
@@ -925,17 +1029,12 @@ final class MainViewController: UIViewController {
             transcriptStack.bottomAnchor.constraint(equalTo: transcriptScroll.contentLayoutGuide.bottomAnchor, constant: -8),
             transcriptStack.widthAnchor.constraint(equalTo: transcriptScroll.frameLayoutGuide.widthAnchor, constant: -16),
 
-            quickReplyScroll.topAnchor.constraint(equalTo: transcriptScroll.bottomAnchor, constant: 8),
-            quickReplyScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            quickReplyScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            quickReplyScroll.heightAnchor.constraint(equalToConstant: 48),
-
             quickReplyStack.topAnchor.constraint(equalTo: quickReplyScroll.contentLayoutGuide.topAnchor),
             quickReplyStack.leadingAnchor.constraint(equalTo: quickReplyScroll.contentLayoutGuide.leadingAnchor),
             quickReplyStack.trailingAnchor.constraint(equalTo: quickReplyScroll.contentLayoutGuide.trailingAnchor),
             quickReplyStack.bottomAnchor.constraint(equalTo: quickReplyScroll.contentLayoutGuide.bottomAnchor),
 
-            pttBannerLabel.topAnchor.constraint(equalTo: quickReplyScroll.bottomAnchor, constant: 4),
+            pttBannerLabel.topAnchor.constraint(equalTo: transcriptScroll.bottomAnchor, constant: 6),
             pttBannerLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             pttBannerLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
@@ -943,7 +1042,7 @@ final class MainViewController: UIViewController {
             actionRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             actionRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             actionRow.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -8),
-            actionRow.heightAnchor.constraint(equalToConstant: 46)
+            actionRow.heightAnchor.constraint(equalToConstant: 50)
         ])
     }
 
@@ -989,6 +1088,7 @@ final class MainViewController: UIViewController {
         textTranslateButton.addTarget(self, action: #selector(onQuickTextTranslateTapped), for: .touchUpInside)
         vocabButton.addTarget(self, action: #selector(onVocabTapped), for: .touchUpInside)
         apiKeyButton.addTarget(self, action: #selector(onApiKeyTapped), for: .touchUpInside)
+        settingsButton.addTarget(self, action: #selector(onSettingsTapped), for: .touchUpInside)
         helpButton.addTarget(self, action: #selector(onHelpTapped), for: .touchUpInside)
         btnRefreshMic.addTarget(self, action: #selector(onRefreshMicTapped), for: .touchUpInside)
         audioModeSegment.addTarget(self, action: #selector(onAudioModeChanged), for: .valueChanged)
@@ -1150,7 +1250,7 @@ final class MainViewController: UIViewController {
         btnPipAction.setTitle(isPipCenterVietnamesePtt ? "PiP:🎙Việt" : "PiP:⏸Dừng", for: .normal)
         btnPipAction.setTitleColor(isPipCenterVietnamesePtt ? HTTheme.greenLive : HTTheme.amber, for: .normal)
         btnPause.setTitle(isPaused ? "▶" : "⏸", for: .normal)
-        btnPause.setTitleColor(isPaused ? HTTheme.greenLive : .white, for: .normal)
+        btnPause.setTitleColor(isPaused ? HTTheme.greenLive : HTTheme.textPrimary, for: .normal)
     }
 
     // MARK: - Actions
@@ -2042,5 +2142,83 @@ extension MainViewController: UIScrollViewDelegate {
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         guard scrollView === transcriptScroll else { return }
         isProgrammaticTranscriptScroll = false
+    }
+}
+
+// MARK: - Settings Bottom Sheet (all secondary controls live here to keep the main screen clean)
+
+extension MainViewController {
+    fileprivate final class SettingsSheetViewController: UIViewController {
+        private let items: [(title: String?, view: UIView)]
+        private let styleSegment = UISegmentedControl(items: ["Tự động", "Sáng", "Tối"])
+        var onStyleChanged: ((Int) -> Void)?
+
+        init(items: [(title: String?, view: UIView)], styleIndex: Int) {
+            self.items = items
+            super.init(nibName: nil, bundle: nil)
+            styleSegment.selectedSegmentIndex = min(max(styleIndex, 0), 2)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        private func makeCaption(_ text: String) -> UILabel {
+            let l = UILabel()
+            l.text = text.uppercased()
+            l.textColor = HTTheme.textMuted
+            l.font = UIFont.systemFont(ofSize: 11, weight: .bold)
+            return l
+        }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = HTTheme.bgPrimary
+
+            let scroll = UIScrollView()
+            scroll.alwaysBounceVertical = true
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(scroll)
+
+            let stack = UIStackView()
+            stack.axis = .vertical
+            stack.spacing = 8
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            scroll.addSubview(stack)
+
+            NSLayoutConstraint.activate([
+                scroll.topAnchor.constraint(equalTo: view.topAnchor),
+                scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 22),
+                stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+                stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+                stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+                stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32)
+            ])
+
+            let title = UILabel()
+            title.text = "Cài đặt"
+            title.textColor = HTTheme.textPrimary
+            title.font = UIFont.systemFont(ofSize: 22, weight: .bold)
+            stack.addArrangedSubview(title)
+
+            stack.addArrangedSubview(makeCaption("Giao diện"))
+            styleSegment.addTarget(self, action: #selector(styleChanged), for: .valueChanged)
+            stack.addArrangedSubview(styleSegment)
+
+            for item in items {
+                if let t = item.title {
+                    stack.setCustomSpacing(14, after: stack.arrangedSubviews.last ?? title)
+                    stack.addArrangedSubview(makeCaption(t))
+                }
+                stack.addArrangedSubview(item.view)
+            }
+        }
+
+        @objc private func styleChanged() {
+            onStyleChanged?(styleSegment.selectedSegmentIndex)
+        }
     }
 }
