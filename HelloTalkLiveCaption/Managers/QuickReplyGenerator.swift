@@ -17,6 +17,7 @@ final class QuickReplyGenerator {
 
     func generateReplies(
         for englishSentence: String,
+        recentContext: [String] = [],
         geminiApiKey: String?,
         onInstant: @escaping ([QuickReply]) -> Void,
         onAiUpgrade: @escaping ([QuickReply]) -> Void
@@ -24,16 +25,18 @@ final class QuickReplyGenerator {
         let clean = englishSentence.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
 
-        onInstant(matchOfflineReplies(clean))
+        let trimmedCtx = recentContext.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.suffix(3)
+        onInstant(matchOfflineReplies(clean, recentContext: Array(trimmedCtx)))
 
         let key = (geminiApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if key.count > 15, clean.components(separatedBy: .whitespaces).count >= 3 {
-            fetchGeminiReplies(sentence: clean, apiKey: key, completion: onAiUpgrade)
+        if key.count > 15, (clean.components(separatedBy: .whitespaces).count >= 2 || clean.count >= 4) {
+            fetchGeminiReplies(sentence: clean, recentContext: Array(trimmedCtx), apiKey: key, completion: onAiUpgrade)
         }
     }
 
-    func matchOfflineReplies(_ sentence: String) -> [QuickReply] {
+    func matchOfflineReplies(_ sentence: String, recentContext: [String] = []) -> [QuickReply] {
         let s = sentence.lowercased()
+        let combined = (recentContext.suffix(2) + [sentence]).joined(separator: " ").lowercased()
 
         if containsAny(s, ["can you hear", "hear me", "my mic", "sound good", "is my audio"]) {
             return [
@@ -117,6 +120,20 @@ final class QuickReplyGenerator {
             ]
         }
 
+        if containsAny(combined, ["food", "eat", "dinner", "lunch", "coffee", "restaurant", "delicious", "hungry", "cook"]) {
+            return [
+                QuickReply(english: "That sounds delicious! I'd love to try it.", phonetic: "Đát sao-z đi-li-shớt! Ai-đờ lớp tu trai ít", vietnamese: "Nghe ngon quá! Mình rất muốn thử."),
+                QuickReply(english: "Vietnamese pho and banh mi are my favorites!", phonetic: "Việt-na-mi phở èn bánh mì a mai phây-vơ-rịt", vietnamese: "Phở và bánh mì Việt Nam là món mình thích nhất!"),
+                QuickReply(english: "What kind of food do you like best?", phonetic: "Oát kai-đờ ợp phút đu du lai-kờ bét?", vietnamese: "Bạn thích ăn món gì nhất?")
+            ]
+        }
+        if containsAny(combined, ["weekend", "plan", "tomorrow", "tonight", "trip", "vacation", "visit", "weather"]) {
+            return [
+                QuickReply(english: "Sounds like a fun plan! Enjoy your time.", phonetic: "Sao-z lai-k ơ phăn pờ-len! In-gioi do tham", vietnamese: "Nghe kế hoạch vui đấy! Chúc bạn chơi vui nhé."),
+                QuickReply(english: "I'm just relaxing at home this weekend.", phonetic: "Am chớt ri-lác-xing ét hôm đít uých-ken", vietnamese: "Cuối tuần này mình chỉ nghỉ ngơi ở nhà thôi."),
+                QuickReply(english: "Hope the weather stays nice for you!", phonetic: "Hốp đơ ue-đơ xờ-tây nai-xờ pho du!", vietnamese: "Hy vọng thời tiết sẽ đẹp cho bạn nhé!")
+            ]
+        }
         return [
             QuickReply(english: "Oh really? That sounds interesting!", phonetic: "Ô ria-li? Sao-z in-trơ-stinh", vietnamese: "Thật á? Nghe thú vị quá đi!"),
             QuickReply(english: "Yeah, I totally get what you mean.", phonetic: "Dè, ai tâu-tơ-li gét quát du min", vietnamese: "Ừ, mình hoàn toàn hiểu ý bạn."),
@@ -128,7 +145,7 @@ final class QuickReplyGenerator {
         return keywords.contains(where: { text.contains($0) })
     }
 
-    private func fetchGeminiReplies(sentence: String, apiKey: String, completion: @escaping ([QuickReply]) -> Void) {
+    private func fetchGeminiReplies(sentence: String, recentContext: [String] = [], apiKey: String, completion: @escaping ([QuickReply]) -> Void) {
         activeTask?.cancel()
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(apiKey)") else { return }
 
@@ -137,9 +154,11 @@ final class QuickReplyGenerator {
         request.timeoutInterval = 3.5
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
+        let ctxBlock = recentContext.isEmpty ? "" : "Recent conversation context:\n" + recentContext.map { "- \($0)" }.joined(separator: "\n") + "\n"
         let prompt = """
-        You are a live conversation assistant for a Vietnamese learner (works across voice rooms, calls, and chat apps). Other speaker said: "\(sentence)".
-        Return ONLY a JSON array of 3 short natural replies (under 10 words each):
+        You are a live conversation assistant for a Vietnamese learner (works across voice rooms, calls, and chat apps).
+        \(ctxBlock)Latest sentence heard: "\(sentence)".
+        Return ONLY a JSON array of 3 short, natural replies directly answering the conversation (under 10 words each):
         [{"en":"...","ph":"easy Vietnamese phonetic","vi":"short Vietnamese meaning"}]
         """
 

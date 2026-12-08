@@ -596,4 +596,40 @@ final class CaptionLogicTests: XCTestCase {
         vc.applyOpacity(0.35)
         XCTAssertNotNil(vc.renderPixelBuffer())
     }
+
+    func testPiPBottomQuickReplyBannerAndContextGeneration() {
+        let contextReplies = QuickReplyGenerator.shared.matchOfflineReplies(
+            "What do you think?",
+            recentContext: ["We tried some really delicious food at a new restaurant."]
+        )
+        XCTAssertFalse(contextReplies.isEmpty)
+        XCTAssertTrue(contextReplies[0].english.lowercased().contains("delicious"))
+
+        let vc = PiPCaptionContentViewController()
+        vc.applySizePreset(1) // 440x192 (Vừa -> 2-line strip)
+        vc.setDisplayMode(.bilingual)
+        XCTAssertTrue(vc.isQuickReplyVisibleOnPiP)
+
+        let exp = expectation(description: "Set quick reply on PiP")
+        vc.updateQuickReplyHint(contextReplies.first)
+        DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 1.0)
+
+        XCTAssertEqual(vc.quickReplyEnglish, contextReplies[0].english)
+        XCTAssertFalse(vc.quickReplyPhonetic.isEmpty)
+        XCTAssertNotNil(vc.renderPixelBuffer())
+        XCTAssertNotNil(vc.renderPreviewImage())
+
+        // Compact Nhỏ preset (140pt) renders cleanly in 1-line mode
+        vc.applySizePreset(0)
+        XCTAssertNotNil(vc.renderPixelBuffer())
+
+        // Toggling off hides quick reply strip cleanly
+        let expOff = expectation(description: "Hide quick reply on PiP")
+        vc.setQuickReplyVisible(false)
+        DispatchQueue.main.async { expOff.fulfill() }
+        wait(for: [expOff], timeout: 1.0)
+        XCTAssertFalse(vc.isQuickReplyVisibleOnPiP)
+        XCTAssertNotNil(vc.renderPixelBuffer())
+    }
 }

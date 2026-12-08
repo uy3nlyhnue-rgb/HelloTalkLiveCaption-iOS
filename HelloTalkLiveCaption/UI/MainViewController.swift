@@ -214,6 +214,7 @@ final class MainViewController: UIViewController {
     private var isFilterFillers = true
     private var isAutoSpeakPtt = false
     private var isPipCenterVietnamesePtt = true
+    private var isShowPipQuickReply = true
     private var themeIndex = 0
     private var fontSizePt: CGFloat = 17
     private var pipSizePreset = 1
@@ -482,6 +483,30 @@ final class MainViewController: UIViewController {
     private lazy var btnTheme = makeChipBtn("🎨", color: HTTheme.textPrimary)
     private lazy var btnFilter = makeChipBtn("🧹 Lọc", color: HTTheme.skyCyan)
     private lazy var btnAutoSpeak = makeChipBtn("🔊 Mẫu", color: HTTheme.textMuted)
+    private let pipQuickReplyRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 8
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let pipQuickReplyLabel: UILabel = {
+        let l = UILabel()
+        l.text = "💡 Hiện gợi ý trả lời ở đáy PiP"
+        l.textColor = HTTheme.textPrimary
+        l.font = UIFont.systemFont(ofSize: 13.5, weight: .medium)
+        return l
+    }()
+
+    private let pipQuickReplySwitch: UISwitch = {
+        let sw = UISwitch()
+        sw.isOn = true
+        sw.onTintColor = HTTheme.htBlue
+        return sw
+    }()
+
     private lazy var btnPipAction = makeChipBtn("PiP:🎙Việt", color: HTTheme.greenLive)
     private lazy var btnPause = makeChipBtn("⏸", color: HTTheme.textPrimary)
     private lazy var btnCopyAll = makeChipBtn("📋", color: HTTheme.textPrimary)
@@ -812,7 +837,8 @@ final class MainViewController: UIViewController {
             (nil, pipCustomSizeRow),
             ("Độ trong suốt nền PiP", pipOpacityRow),
             (nil, pipOpacityPresets),
-            ("Gợi ý trả lời nhanh", quickReplyScroll),
+            ("Gợi ý trả lời nhanh", pipQuickReplyRow),
+            (nil, quickReplyScroll),
             ("Khác (Gemini Key / Hướng dẫn)", linksRow)
         ]
         let sheet = SettingsSheetViewController(items: items, styleIndex: UserDefaults.standard.integer(forKey: "ui_style"))
@@ -898,6 +924,9 @@ final class MainViewController: UIViewController {
         isFilterFillers = ud.object(forKey: "filter_fillers") as? Bool ?? true
         isAutoSpeakPtt = ud.bool(forKey: "auto_speak_ptt")
         isPipCenterVietnamesePtt = ud.object(forKey: "pip_center_vi_ptt") as? Bool ?? true
+        isShowPipQuickReply = ud.object(forKey: "show_pip_quick_reply") as? Bool ?? true
+        pipQuickReplySwitch.isOn = isShowPipQuickReply
+        PiPManager.shared.contentVC.setQuickReplyVisible(isShowPipQuickReply)
 
         let savedLang: SourceLanguage
         if let raw = ud.object(forKey: "source_lang") as? Int, let parsed = SourceLanguage(rawValue: raw) {
@@ -974,6 +1003,9 @@ final class MainViewController: UIViewController {
         signalMeterRow.addArrangedSubview(signalProgress)
         signalMeterRow.addArrangedSubview(btnRefreshMic)
         signalProgress.widthAnchor.constraint(equalToConstant: 80).isActive = true
+
+        pipQuickReplyRow.addArrangedSubview(pipQuickReplyLabel)
+        pipQuickReplyRow.addArrangedSubview(pipQuickReplySwitch)
 
         [btnTheme, btnFilter, btnAutoSpeak, btnPipAction, btnPause, btnCopyAll, btnClear].forEach {
             controlStrip.addArrangedSubview($0)
@@ -1131,6 +1163,7 @@ final class MainViewController: UIViewController {
         btnFilter.addTarget(self, action: #selector(onFilterTapped), for: .touchUpInside)
         btnAutoSpeak.addTarget(self, action: #selector(onAutoSpeakTapped), for: .touchUpInside)
         btnPipAction.addTarget(self, action: #selector(onPipActionToggleTapped), for: .touchUpInside)
+        pipQuickReplySwitch.addTarget(self, action: #selector(onPipQuickReplySwitchChanged), for: .valueChanged)
         btnPause.addTarget(self, action: #selector(onPauseTapped), for: .touchUpInside)
         btnCopyAll.addTarget(self, action: #selector(onCopyAllTapped), for: .touchUpInside)
         btnClear.addTarget(self, action: #selector(onClearTapped), for: .touchUpInside)
@@ -1472,8 +1505,14 @@ final class MainViewController: UIViewController {
         updateRouteIndicator()
         pttBannerLabel.isHidden = false
         pttBannerLabel.text = isPipCenterVietnamesePtt
-            ? "🎙 Bấm nút giữa ▶ trên PiP = Nói Việt→Anh + Hiện phát âm (không cần rời HelloTalk!)"
+            ? "🎙 Bấm nút giữa ▶ trên PiP = Nói Việt→Anh + Hiện phát âm (dùng cho mọi app!)"
             : "⏸ Bấm nút giữa ▶ trên PiP = Tạm dừng / Tiếp tục phụ đề"
+    }
+
+    @objc private func onPipQuickReplySwitchChanged() {
+        isShowPipQuickReply = pipQuickReplySwitch.isOn
+        UserDefaults.standard.set(isShowPipQuickReply, forKey: "show_pip_quick_reply")
+        PiPManager.shared.contentVC.setQuickReplyVisible(isShowPipQuickReply)
     }
 
     @objc private func onPauseTapped() {
@@ -1630,8 +1669,10 @@ final class MainViewController: UIViewController {
         currentActiveVi = ""
 
         let geminiKey = UserDefaults.standard.string(forKey: "gemini_api_key")
+        let recentCtx = historyTurns.dropLast().suffix(3).map { $0.english }
         QuickReplyGenerator.shared.generateReplies(
             for: finalEn,
+            recentContext: recentCtx,
             geminiApiKey: geminiKey,
             onInstant: { [weak self] replies in
                 self?.renderQuickReplies(replies)

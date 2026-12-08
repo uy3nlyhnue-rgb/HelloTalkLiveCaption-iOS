@@ -98,6 +98,10 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var activeViText = "Sẵn sàng nghe & dịch tiếng Việt..."
     private(set) var activeViIsDraft = false
     private(set) var quickReplyText = ""
+    private(set) var quickReplyEnglish = ""
+    private(set) var quickReplyPhonetic = ""
+    private(set) var quickReplyVietnamese = ""
+    private(set) var isQuickReplyVisibleOnPiP = true
     private(set) var pttStatusText = ""
     private(set) var pttPhoneticText = ""
     private(set) var isPttActiveBanner = false
@@ -527,6 +531,9 @@ final class PiPCaptionContentViewController: UIViewController {
             self.activeEnText = "Đang lắng nghe..."
             self.activeViText = "Bản dịch tiếng Việt sẽ hiện ở đây"
             self.quickReplyText = ""
+            self.quickReplyEnglish = ""
+            self.quickReplyPhonetic = ""
+            self.quickReplyVietnamese = ""
             self.pttStatusText = ""
             self.pttPhoneticText = ""
             self.isPttActiveBanner = false
@@ -539,12 +546,25 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
+    func setQuickReplyVisible(_ visible: Bool) {
+        isQuickReplyVisibleOnPiP = visible
+        DispatchQueue.main.async { [weak self] in
+            self?.onStateUpdated?()
+        }
+    }
+
     func updateQuickReplyHint(_ reply: QuickReply?) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             if let r = reply {
-                self.quickReplyText = "💡 \"\(r.english)\" • \(r.vietnamese)"
+                self.quickReplyEnglish = r.english.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.quickReplyPhonetic = r.phonetic.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.quickReplyVietnamese = r.vietnamese.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.quickReplyText = "💡 \"\(self.quickReplyEnglish)\" • \(self.quickReplyVietnamese)"
             } else {
+                self.quickReplyEnglish = ""
+                self.quickReplyPhonetic = ""
+                self.quickReplyVietnamese = ""
                 self.quickReplyText = ""
             }
             self.onStateUpdated?()
@@ -723,6 +743,73 @@ final class PiPCaptionContentViewController: UIViewController {
         return nil
     }
 
+    private struct BottomQuickReplyStrip {
+        let line1Attr: NSAttributedString
+        let line1H: CGFloat
+        let line2Attr: NSAttributedString?
+        let line2H: CGFloat
+        let stripH: CGFloat
+        let padX: CGFloat
+        let padY: CGFloat
+        let innerW: CGFloat
+        let bgColor: UIColor
+        let borderColor: UIColor
+    }
+
+    private func computeBottomQuickReplyStrip(contentW: CGFloat, logicalHeight: CGFloat, hasTopBanner: Bool, isLightTheme: Bool) -> BottomQuickReplyStrip? {
+        guard isQuickReplyVisibleOnPiP, !quickReplyEnglish.isEmpty else { return nil }
+        if logicalHeight <= 148 && hasTopBanner { return nil }
+
+        let padX: CGFloat = 8
+        let padY: CGFloat = 4
+        let innerW = max(100, contentW - padX * 2)
+        let style = NSMutableParagraphStyle()
+        style.alignment = .left
+        style.lineBreakMode = .byTruncatingTail
+
+        let headStr = quickReplyVietnamese.isEmpty
+            ? "💡 \(quickReplyEnglish)"
+            : "💡 \(quickReplyEnglish) • \(quickReplyVietnamese)"
+        let line1Color = isLightTheme
+            ? UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 1.0)
+            : UIColor.white
+        let line1Font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
+        let line1Attr = NSAttributedString(
+            string: Self.normalizeWrappableText(headStr),
+            attributes: [.font: line1Font, .foregroundColor: line1Color, .paragraphStyle: style]
+        )
+        let line1H = ceil(line1Font.lineHeight)
+
+        var line2Attr: NSAttributedString?
+        var line2H: CGFloat = 0
+        if logicalHeight > 148 && !quickReplyPhonetic.isEmpty {
+            let line2Color = isLightTheme
+                ? UIColor(red: 180/255, green: 83/255, blue: 9/255, alpha: 1.0)
+                : UIColor(red: 254/255, green: 240/255, blue: 138/255, alpha: 1.0)
+            let line2Font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
+            line2Attr = NSAttributedString(
+                string: Self.normalizeWrappableText("🗣 \(quickReplyPhonetic)"),
+                attributes: [.font: line2Font, .foregroundColor: line2Color, .paragraphStyle: style]
+            )
+            line2H = ceil(line2Font.lineHeight)
+        }
+
+        let gap: CGFloat = line2H > 0 ? 1.5 : 0
+        let stripH = padY + line1H + gap + line2H + padY
+        let bgColor = isLightTheme
+            ? UIColor(red: 254/255, green: 243/255, blue: 199/255, alpha: 0.92)
+            : UIColor(red: 30/255, green: 41/255, blue: 59/255, alpha: 0.92)
+        let borderColor = isLightTheme
+            ? UIColor(red: 217/255, green: 119/255, blue: 6/255, alpha: 0.45)
+            : UIColor(red: 251/255, green: 191/255, blue: 36/255, alpha: 0.55)
+        return BottomQuickReplyStrip(
+            line1Attr: line1Attr, line1H: line1H,
+            line2Attr: line2Attr, line2H: line2H,
+            stripH: stripH, padX: padX, padY: padY, innerW: innerW,
+            bgColor: bgColor, borderColor: borderColor
+        )
+    }
+
     /// Computes fixed, non-jumping PiP geometry where lower history rows remain anchored
     /// at the exact same Y coordinate regardless of live partial length or async translation state.
     func layoutSnapshot(for logical: CGSize? = nil) -> PiPCaptionLayoutSnapshot {
@@ -734,12 +821,20 @@ final class PiPCaptionContentViewController: UIViewController {
         let bannerParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
 
         var curY = insets.top + 17
-        if let banner = computeTopBannerContent(contentW: contentW, logicalHeight: size.height, bannerStyle: bannerParagraphStyle) {
+        let topBanner = computeTopBannerContent(contentW: contentW, logicalHeight: size.height, bannerStyle: bannerParagraphStyle)
+        if let banner = topBanner {
             curY += banner.bannerH + 5
         }
+        let bottomStrip = computeBottomQuickReplyStrip(
+            contentW: contentW,
+            logicalHeight: size.height,
+            hasTopBanner: topBanner != nil,
+            isLightTheme: (currentThemeIndex % 5 == 4)
+        )
+        let bottomReserve: CGFloat = bottomStrip.map { $0.stripH + 4 } ?? 0
 
         let bodyTop = curY
-        let bodyBottom = max(bodyTop + 28, size.height - insets.bottom)
+        let bodyBottom = max(bodyTop + 28, size.height - insets.bottom - bottomReserve)
         let totalAvailH = bodyBottom - bodyTop
 
         let enFont = UIFont.systemFont(ofSize: currentFontSizePt, weight: .bold)
@@ -1024,7 +1119,8 @@ final class PiPCaptionContentViewController: UIViewController {
         curY += 17
 
         // 2. Top Interactive Banner (PTT Vietnamese->Target OR Compact Word Lookup Card)
-        if let banner = computeTopBannerContent(contentW: contentW, logicalHeight: logical.height, bannerStyle: bannerParagraphStyle) {
+        let topBannerDrawn = computeTopBannerContent(contentW: contentW, logicalHeight: logical.height, bannerStyle: bannerParagraphStyle)
+        if let banner = topBannerDrawn {
             let bannerRect = CGRect(x: padX, y: curY, width: contentW, height: banner.bannerH)
             let bannerPath = UIBezierPath(roundedRect: bannerRect, cornerRadius: 7)
             banner.bgColor.setFill()
@@ -1048,8 +1144,15 @@ final class PiPCaptionContentViewController: UIViewController {
         var nextTargets: [DrawnTextHitTarget] = []
 
         // Fixed priorStartY prevents lower rows from jumping while active EN + VI hug tightly (no black gap between them)
+        let bottomStrip = computeBottomQuickReplyStrip(
+            contentW: contentW,
+            logicalHeight: logical.height,
+            hasTopBanner: topBannerDrawn != nil,
+            isLightTheme: isLightTheme
+        )
+        let bottomReserve: CGFloat = bottomStrip.map { $0.stripH + 4 } ?? 0
         let snap = layoutSnapshot(for: logical)
-        let bodyBottom = max(snap.priorStartY, logical.height - insets.bottom)
+        let bodyBottom = max(snap.priorStartY, logical.height - insets.bottom - bottomReserve)
 
         var activeEnActualBottom = snap.enSlotRect.minY
         if displayMode != .vietnameseOnly && snap.enSlotRect.height > 0 {
@@ -1203,6 +1306,33 @@ final class PiPCaptionContentViewController: UIViewController {
                 drawY += block.viH
             }
             drawY += 3
+        }
+        if let strip = bottomStrip {
+            let stripRect = CGRect(
+                x: padX,
+                y: logical.height - insets.bottom - strip.stripH,
+                width: contentW,
+                height: strip.stripH
+            )
+            let stripPath = UIBezierPath(roundedRect: stripRect, cornerRadius: 7)
+            strip.bgColor.setFill()
+            stripPath.fill()
+            strip.borderColor.setStroke()
+            stripPath.lineWidth = 1.0
+            stripPath.stroke()
+
+            strip.line1Attr.draw(
+                with: CGRect(x: stripRect.minX + strip.padX, y: stripRect.minY + strip.padY, width: strip.innerW, height: strip.line1H),
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                context: nil
+            )
+            if let l2 = strip.line2Attr, strip.line2H > 0 {
+                l2.draw(
+                    with: CGRect(x: stripRect.minX + strip.padX, y: stripRect.minY + strip.padY + strip.line1H + 1.5, width: strip.innerW, height: strip.line2H),
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                    context: nil
+                )
+            }
         }
         if Thread.isMainThread {
             drawnOriginalTargets = nextTargets
