@@ -116,6 +116,8 @@ final class PiPCaptionContentViewController: UIViewController {
     private var pttBannerAutoHideWorkItem: DispatchWorkItem?
     private var lookupBannerAutoHideWorkItem: DispatchWorkItem?
     private var drawnOriginalTargets: [DrawnTextHitTarget] = []
+    private var activeEnRatchetH: CGFloat = 0
+    private var activeViRatchetH: CGFloat = 0
 
     var onStateUpdated: (() -> Void)?
 
@@ -238,6 +240,8 @@ final class PiPCaptionContentViewController: UIViewController {
         if currentSizePreset != 3 {
             customLogicalSize = Self.sizeForPreset(currentSizePreset)
         }
+        activeEnRatchetH = 0
+        activeViRatchetH = 0
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.preferredContentSize = self.activeLogicalSize
@@ -249,6 +253,8 @@ final class PiPCaptionContentViewController: UIViewController {
         let clamped = Self.clampCustomSize(size)
         currentSizePreset = 3
         customLogicalSize = clamped
+        activeEnRatchetH = 0
+        activeViRatchetH = 0
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.preferredContentSize = clamped
@@ -258,6 +264,8 @@ final class PiPCaptionContentViewController: UIViewController {
 
     func setDisplayMode(_ mode: CaptionDisplayMode) {
         displayMode = mode
+        activeEnRatchetH = 0
+        activeViRatchetH = 0
         DispatchQueue.main.async { [weak self] in
             self?.onStateUpdated?()
         }
@@ -302,6 +310,8 @@ final class PiPCaptionContentViewController: UIViewController {
 
     func applyFontSize(_ sizePt: CGFloat) {
         currentFontSizePt = min(max(sizePt, 14), 28)
+        activeEnRatchetH = 0
+        activeViRatchetH = 0
         DispatchQueue.main.async { [weak self] in
             self?.onStateUpdated?()
         }
@@ -319,6 +329,11 @@ final class PiPCaptionContentViewController: UIViewController {
                let idx = self.committedHistory.lastIndex(where: { $0.orig == english }),
                !vietnamese.isEmpty {
                 self.committedHistory[idx].vi = vietnamese
+            }
+            if isDraft {
+                let snap = self.layoutSnapshot()
+                self.activeEnRatchetH = max(self.activeEnRatchetH, snap.enSlotRect.height)
+                self.activeViRatchetH = max(self.activeViRatchetH, snap.viSlotRect.height)
             }
             self.onStateUpdated?()
         }
@@ -368,6 +383,8 @@ final class PiPCaptionContentViewController: UIViewController {
             self.activeEnText = english
             self.activeViText = vietnamese
             self.activeViIsDraft = true
+            self.activeEnRatchetH = 0
+            self.activeViRatchetH = 0
             self.onStateUpdated?()
         }
     }
@@ -516,6 +533,8 @@ final class PiPCaptionContentViewController: UIViewController {
             self.lookupWordText = ""
             self.lookupPhoneticText = ""
             self.lookupMeaningText = ""
+            self.activeEnRatchetH = 0
+            self.activeViRatchetH = 0
             self.onStateUpdated?()
         }
     }
@@ -728,26 +747,58 @@ final class PiPCaptionContentViewController: UIViewController {
         let viFont = UIFont.systemFont(ofSize: viSize, weight: .semibold)
         let enLineH = ceil(enFont.lineHeight) + 1
         let viLineH = ceil(viFont.lineHeight) + 1
-        let lineGap = bodyParagraphStyle.lineSpacing
-        let enTwoLineH = ceil(enFont.lineHeight * 2 + lineGap) + 1
-        let viTwoLineH = ceil(viFont.lineHeight * 2 + lineGap) + 1
         let activeGap: CGFloat = 3
+
+        let measureHeight: (String, UIFont) -> CGFloat = { raw, font in
+            let norm = Self.normalizeWrappableText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !norm.isEmpty else { return ceil(font.lineHeight) + 1 }
+            let rect = NSAttributedString(
+                string: norm,
+                attributes: [.font: font, .paragraphStyle: bodyParagraphStyle]
+            ).boundingRect(
+                with: CGSize(width: contentW, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin],
+                context: nil
+            )
+            return max(ceil(font.lineHeight) + 1, ceil(rect.height) + 1)
+        }
+
+        let naturalEnH = (displayMode != .vietnameseOnly) ? measureHeight(activeEnText, enFont) : 0
+        let viDisplayText = activeViText.isEmpty ? "" : (activeViIsDraft ? "🇻🇳 ✎ \(activeViText)" : "🇻🇳 \(activeViText)")
+        let naturalViH = (displayMode != .originalOnly && !viDisplayText.isEmpty) ? measureHeight(viDisplayText, viFont) : 0
 
         let enSlotH: CGFloat
         let viSlotH: CGFloat
         switch displayMode {
         case .bilingual:
-            // Reserve exactly 1 crisp line for active original + 1 crisp line for active Vietnamese
-            // so the first 2 lines pack tightly without leaving empty blank rows above history.
+            // Auto-fit active lines tightly: 1 line stays 1 line (zero blank space),
+            // long sentences expand across multiple lines so no words are hidden behind "…",
+            // and active ratchet prevents downward/upward jitter during draft fluctuations.
             let usable = max(28, totalAvailH - activeGap)
-            enSlotH = min(enLineH, floor(usable * 0.52))
-            viSlotH = min(viLineH, max(14, usable - enSlotH))
+            let desiredEn = max(naturalEnH, activeViIsDraft ? activeEnRatchetH : 0)
+            let desiredVi = max(naturalViH, activeViIsDraft ? activeViRatchetH : 0)
+            if desiredEn + desiredVi <= usable {
+                enSlotH = desiredEn
+                viSlotH = desiredVi
+            } else {
+                var allocEn = min(desiredEn, floor(usable * 0.48))
+                var allocVi = min(desiredVi, max(viLineH, usable - allocEn))
+                let rem = usable - (allocEn + allocVi)
+                if rem > 0 {
+                    if desiredEn > allocEn { allocEn = min(desiredEn, allocEn + rem) }
+                    else if desiredVi > allocVi { allocVi = min(desiredVi, allocVi + rem) }
+                }
+                enSlotH = allocEn
+                viSlotH = allocVi
+            }
         case .vietnameseOnly:
             enSlotH = 0
-            viSlotH = min(viLineH, max(18, totalAvailH))
+            let desiredVi = max(naturalViH, activeViIsDraft ? activeViRatchetH : 0)
+            viSlotH = min(desiredVi, max(viLineH, totalAvailH))
         case .originalOnly:
             viSlotH = 0
-            enSlotH = min(enLineH, max(18, totalAvailH))
+            let desiredEn = max(naturalEnH, activeViIsDraft ? activeEnRatchetH : 0)
+            enSlotH = min(desiredEn, max(enLineH, totalAvailH))
         }
 
         let enSlotRect = CGRect(x: padX, y: bodyTop, width: contentW, height: enSlotH)
@@ -1022,7 +1073,8 @@ final class PiPCaptionContentViewController: UIViewController {
             let measuredEnH = ceil(enAttr.boundingRect(with: CGSize(width: snap.enSlotRect.width, height: snap.enSlotRect.height), options: [.usesLineFragmentOrigin], context: nil).height) + 1
             let drawEnH = min(snap.enSlotRect.height, measuredEnH)
             let drawEnRect = CGRect(x: snap.enSlotRect.minX, y: snap.enSlotRect.minY, width: snap.enSlotRect.width, height: drawEnH)
-            enAttr.draw(with: drawEnRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            let enDrawOpts: NSStringDrawingOptions = (measuredEnH > snap.enSlotRect.height) ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
+            enAttr.draw(with: drawEnRect, options: enDrawOpts, context: nil)
             nextTargets.append(DrawnTextHitTarget(text: fittedEn, rect: drawEnRect, font: enFont, paragraphStyle: bodyParagraphStyle))
             activeEnActualBottom = drawEnRect.maxY
         }
@@ -1048,8 +1100,10 @@ final class PiPCaptionContentViewController: UIViewController {
                     .paragraphStyle: bodyParagraphStyle
                 ]
             )
+            let measuredViH = ceil(viAttr.boundingRect(with: CGSize(width: snap.viSlotRect.width, height: maxCompactViH), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+            let viDrawOpts: NSStringDrawingOptions = (measuredViH > maxCompactViH) ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
             let viDrawRect = CGRect(x: snap.viSlotRect.minX, y: compactViY, width: snap.viSlotRect.width, height: maxCompactViH)
-            viAttr.draw(with: viDrawRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            viAttr.draw(with: viDrawRect, options: viDrawOpts, context: nil)
         }
 
         // Pack previous turns top-down tightly inside [snap.priorStartY, bodyBottom] without leaving black voids

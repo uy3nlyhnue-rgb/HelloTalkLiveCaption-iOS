@@ -347,43 +347,35 @@ final class CaptionLogicTests: XCTestCase {
         DispatchQueue.main.async { expCommitted.fulfill() }
         wait(for: [expCommitted], timeout: 1.0)
 
-        let scenarios: [(String, String)] = [
-            ("Hi", "Đang dịch..."),
-            ("How are you doing today my friend?", "Hôm nay bạn có khỏe không?"),
-            ("Practice English pronunciation and natural conversation every single day together in this voice room.", "Luyện phát âm tiếng Anh và giao tiếp tự nhiên mỗi ngày cùng nhau trong phòng thoại này nhé."),
-            ("One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty", "Một hai ba bốn năm sáu bảy tám chín mười mười một mười hai mười ba mười bốn mười lăm mười sáu mười bảy mười tám mười chín hai mươi")
-        ]
+        // 1. Short 1-line sentence packs tightly with zero blank gap above divider
+        let expShort = expectation(description: "Short sentence")
+        vc.updateActiveCaption(english: "Hi there!", vietnamese: "Chào bạn!", isDraft: true)
+        DispatchQueue.main.async { expShort.fulfill() }
+        wait(for: [expShort], timeout: 1.0)
+        let shortSnap = vc.layoutSnapshot()
+        let singleEnLineH = ceil(UIFont.systemFont(ofSize: 17, weight: .bold).lineHeight) + 2
+        XCTAssertLessThanOrEqual(shortSnap.enSlotRect.height, singleEnLineH)
+        XCTAssertFalse(shortSnap.priorBlockRects.isEmpty, "Prior history rows should appear immediately below short 2 lines")
 
-        var baselineViY: CGFloat?
-        var baselineDividerY: CGFloat?
-        var baselinePriorStartY: CGFloat?
-        var baselineFirstPriorY: CGFloat?
+        // 2. Long multi-line sentence expands cleanly so full text is readable (no 1-line ellipsis truncation)
+        let longEn = "Practice English pronunciation and natural conversation every single day together in this voice room."
+        let longVi = "Luyện phát âm tiếng Anh và giao tiếp tự nhiên mỗi ngày cùng nhau trong phòng thoại này nhé."
+        let expLong = expectation(description: "Long sentence")
+        vc.updateActiveCaption(english: longEn, vietnamese: longVi, isDraft: true)
+        DispatchQueue.main.async { expLong.fulfill() }
+        wait(for: [expLong], timeout: 1.0)
+        let longSnap = vc.layoutSnapshot()
+        XCTAssertGreaterThan(longSnap.enSlotRect.height, singleEnLineH, "Long sentence must expand past 1 line instead of truncating")
+        XCTAssertGreaterThan(longSnap.viSlotRect.height, ceil(UIFont.systemFont(ofSize: 15, weight: .semibold).lineHeight) + 2)
+        XCTAssertNotNil(vc.renderPixelBuffer())
 
-        for (idx, pair) in scenarios.enumerated() {
-            let exp = expectation(description: "Scenario \(idx)")
-            vc.updateActiveCaption(english: pair.0, vietnamese: pair.1)
-            DispatchQueue.main.async { exp.fulfill() }
-            wait(for: [exp], timeout: 1.0)
-
-            let snap = vc.layoutSnapshot()
-            XCTAssertFalse(snap.priorBlockRects.isEmpty, "Expected prior history rows visible at preset 2")
-            XCTAssertNotNil(vc.renderPixelBuffer())
-
-            if let bViY = baselineViY,
-               let bDivY = baselineDividerY,
-               let bPriorStartY = baselinePriorStartY,
-               let bFirstPriorY = baselineFirstPriorY {
-                XCTAssertEqual(snap.viSlotRect.minY, bViY, accuracy: 0.01)
-                XCTAssertEqual(snap.dividerY, bDivY, accuracy: 0.01)
-                XCTAssertEqual(snap.priorStartY, bPriorStartY, accuracy: 0.01)
-                XCTAssertEqual(snap.priorBlockRects[0].minY, bFirstPriorY, accuracy: 0.01)
-            } else {
-                baselineViY = snap.viSlotRect.minY
-                baselineDividerY = snap.dividerY
-                baselinePriorStartY = snap.priorStartY
-                baselineFirstPriorY = snap.priorBlockRects[0].minY
-            }
-        }
+        // 3. Anti-jitter ratchet: fluctuating shorter draft translation for the same active turn must NOT bounce divider back up
+        let expFluct = expectation(description: "Draft fluctuation")
+        vc.updateActiveCaption(english: longEn, vietnamese: "Đang dịch...", isDraft: true)
+        DispatchQueue.main.async { expFluct.fulfill() }
+        wait(for: [expFluct], timeout: 1.0)
+        let fluctSnap = vc.layoutSnapshot()
+        XCTAssertEqual(fluctSnap.priorStartY, longSnap.priorStartY, accuracy: 0.01)
     }
 
     func testSampleBufferLayerHasActiveControlTimebaseForPiPControls() {
