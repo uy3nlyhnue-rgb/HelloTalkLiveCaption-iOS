@@ -468,4 +468,82 @@ final class CaptionLogicTests: XCTestCase {
         let fillSnap = vc.layoutSnapshot()
         XCTAssertFalse(fillSnap.priorBlockRects.isEmpty, "Preset Vừa must fit prior turn without leaving wasted black space")
     }
+
+    func testAutoLanguageDetectionAndIsolation() {
+        XCTAssertTrue(SourceLanguage.auto.isAuto)
+        XCTAssertEqual(SourceLanguage.auto.translateCode, "auto")
+        XCTAssertEqual(SourceLanguage.auto.pttTargetLanguage, .english)
+        XCTAssertEqual(SourceLanguage.fromCode("ja-JP"), .japanese)
+        XCTAssertEqual(SourceLanguage.fromCode("zh-CN"), .chinese)
+        XCTAssertEqual(SourceLanguage.fromCode("fr"), .french)
+        XCTAssertEqual(SourceLanguage.fromCode("de"), .german)
+        XCTAssertEqual(SourceLanguage.fromCode("es"), .spanish)
+        XCTAssertEqual(SourceLanguage.fromCode("th"), .thai)
+
+        let detector = AutoLanguageDetector(
+            pool: [.english, .chinese, .japanese, .korean, .french, .thai],
+            initialLanguage: .japanese,
+            cooldownSeconds: 1.0
+        )
+        let t0 = Date(timeIntervalSince1970: 1000)
+
+        // Single loanword "OK" must NOT break the Japanese lock
+        let loanDecision = detector.evaluate(
+            candidates: [
+                .init(language: .english, text: "OK", averageConfidence: 0.90, isFinal: true),
+                .init(language: .japanese, text: "わかりました", averageConfidence: 0.85, isFinal: true)
+            ],
+            now: t0
+        )
+        XCTAssertEqual(loanDecision, .stay(.japanese))
+
+        // Real multi-word English phrase with higher score beats stale Japanese gibberish cleanly
+        let switchEn = detector.evaluate(
+            candidates: [
+                .init(language: .english, text: "How are you doing today?", averageConfidence: 0.93, isFinal: true),
+                .init(language: .japanese, text: "はわゆ", averageConfidence: 0.25, isFinal: true)
+            ],
+            now: t0.addingTimeInterval(2.0)
+        )
+        if case .switchTo(let lang, _, let promoted) = switchEn {
+            XCTAssertEqual(lang, .english)
+            XCTAssertEqual(promoted, "How are you doing today?")
+        } else {
+            XCTFail("Expected clean switch to English, got \(switchEn)")
+        }
+
+        // Unmistakable Hangul multi-char script flips directly after cooldown
+        let switchKo = detector.evaluate(
+            candidates: [
+                .init(language: .korean, text: "오늘 날씨가 참 좋아요", averageConfidence: 0.90, isFinal: true)
+            ],
+            now: t0.addingTimeInterval(4.0)
+        )
+        if case .switchTo(let lang, _, _) = switchKo {
+            XCTAssertEqual(lang, .korean)
+        } else {
+            XCTFail("Expected Hangul switch to Korean, got \(switchKo)")
+        }
+
+        // Google NMT sl=auto JSON response extracts root[2] language code & transliteration
+        let sampleJson = """
+        [[["Hôm nay thật tuyệt","これは素晴らしいですね",null,null,10],[null,null,null,"Kore wa subarashīdesu ne"]],null,"ja"]
+        """.data(using: .utf8)!
+        let parsedGoogle = TranslationManager.parseGoogleSingleResponse(sampleJson, preferSourceTranslit: true)
+        XCTAssertEqual(parsedGoogle?.translated, "Hôm nay thật tuyệt")
+        XCTAssertEqual(parsedGoogle?.translit, "Kore wa subarashīdesu ne")
+        XCTAssertEqual(parsedGoogle?.detectedCode, "ja")
+
+        // Gemini Audio Auto-ID parser handles JSON and pipe responses
+        let gem = TranslationManager.parseGeminiAudioAutoResult("```json\n{\"lang\":\"th\",\"text\":\"สวัสดีครับ\",\"vi\":\"Xin chào bạn\"}\n```")
+        XCTAssertEqual(gem?.language, .thai)
+        XCTAssertEqual(gem?.transcript, "สวัสดีครับ")
+        XCTAssertEqual(gem?.vietnamese, "Xin chào bạn")
+
+        // WAV 16kHz encoder outputs valid RIFF header + exact payload size
+        let samples = [Float](repeating: 0.25, count: 1600)
+        let wav = SpeechManager.encodeWav16kMono(from: samples)
+        XCTAssertEqual(wav.count, 44 + 1600 * 2)
+        XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
+    }
 }

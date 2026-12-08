@@ -30,6 +30,7 @@
 		110021 /* AudioRingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100020 /* AudioRingBridge.swift */; };
 		110022 /* PhoneticHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100021 /* PhoneticHelper.swift */; };
 		110023 /* SpeakVietnameseShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100022 /* SpeakVietnameseShortcut.swift */; };
+		110024 /* AutoLanguageDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100023 /* AutoLanguageDetector.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -89,6 +90,7 @@
 		100020 /* AudioRingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRingBridge.swift; sourceTree = "<group>"; };
 		100021 /* PhoneticHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneticHelper.swift; sourceTree = "<group>"; };
 		100022 /* SpeakVietnameseShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakVietnameseShortcut.swift; sourceTree = "<group>"; };
+		100023 /* AutoLanguageDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoLanguageDetector.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -178,6 +180,7 @@
 				100020 /* AudioRingBridge.swift */,
 				100021 /* PhoneticHelper.swift */,
 				100022 /* SpeakVietnameseShortcut.swift */,
+				100023 /* AutoLanguageDetector.swift */,
 			);
 			path = Managers;
 			sourceTree = "<group>";
@@ -358,6 +361,7 @@
 				110020 /* AudioRingBridge.swift in Sources */,
 				110022 /* PhoneticHelper.swift in Sources */,
 				110023 /* SpeakVietnameseShortcut.swift in Sources */,
+				110024 /* AutoLanguageDetector.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

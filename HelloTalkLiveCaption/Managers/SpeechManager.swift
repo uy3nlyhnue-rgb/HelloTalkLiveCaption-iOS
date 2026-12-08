@@ -1,6 +1,7 @@
 import Foundation
 import Speech
 import AVFoundation
+import NaturalLanguage
 import Darwin
 import Network
 
@@ -23,50 +24,123 @@ enum SourceLanguage: Int, CaseIterable {
     case chinese = 1
     case japanese = 2
     case korean = 3
+    case auto = 4
+    case french = 5
+    case german = 6
+    case spanish = 7
+    case thai = 8
+
+    static let concreteLanguages: [SourceLanguage] = [
+        .english, .chinese, .japanese, .korean, .french, .german, .spanish, .thai
+    ]
+
+    static let pickerOrder: [SourceLanguage] = [
+        .auto, .english, .chinese, .japanese, .korean, .french, .german, .spanish, .thai
+    ]
+
+    static let defaultAutoPool: [SourceLanguage] = [
+        .english, .chinese, .japanese, .korean
+    ]
+
+    var isAuto: Bool { self == .auto }
+
+    /// In Auto mode, Vietnamese PTT ("Nói Việt") always translates to English per user preference.
+    var pttTargetLanguage: SourceLanguage { isAuto ? .english : self }
 
     var speechLocaleId: String {
         switch self {
-        case .english: return "en-US"
+        case .auto, .english: return "en-US"
         case .chinese: return "zh-CN"
         case .japanese: return "ja-JP"
         case .korean: return "ko-KR"
+        case .french: return "fr-FR"
+        case .german: return "de-DE"
+        case .spanish: return "es-ES"
+        case .thai: return "th-TH"
         }
     }
 
     var translateCode: String {
         switch self {
+        case .auto: return "auto"
         case .english: return "en"
         case .chinese: return "zh-CN"
         case .japanese: return "ja"
         case .korean: return "ko"
+        case .french: return "fr"
+        case .german: return "de"
+        case .spanish: return "es"
+        case .thai: return "th"
+        }
+    }
+
+    var nlLanguage: NLLanguage? {
+        switch self {
+        case .auto: return nil
+        case .english: return .english
+        case .chinese: return .simplifiedChinese
+        case .japanese: return .japanese
+        case .korean: return .korean
+        case .french: return .french
+        case .german: return .german
+        case .spanish: return .spanish
+        case .thai: return .thai
         }
     }
 
     var shortBadge: String {
         switch self {
+        case .auto: return "🌐 AUTO"
         case .english: return "🇺🇸 EN"
         case .chinese: return "🇨🇳 ZH"
         case .japanese: return "🇯🇵 JA"
         case .korean: return "🇰🇷 KO"
+        case .french: return "🇫🇷 FR"
+        case .german: return "🇩🇪 DE"
+        case .spanish: return "🇪🇸 ES"
+        case .thai: return "🇹🇭 TH"
         }
     }
 
     var pttButtonTitle: String {
         switch self {
-        case .english: return "🎙 Việt→Anh"
+        case .auto, .english: return "🎙 Việt→Anh"
         case .chinese: return "🎙 Việt→Trung"
         case .japanese: return "🎙 Việt→Nhật"
         case .korean: return "🎙 Việt→Hàn"
+        case .french: return "🎙 Việt→Pháp"
+        case .german: return "🎙 Việt→Đức"
+        case .spanish: return "🎙 Việt→TBN"
+        case .thai: return "🎙 Việt→Thái"
         }
     }
 
     var displayNameVi: String {
         switch self {
+        case .auto: return "Tự nhận dạng (Auto)"
         case .english: return "Tiếng Anh"
         case .chinese: return "Tiếng Trung"
         case .japanese: return "Tiếng Nhật"
         case .korean: return "Tiếng Hàn"
+        case .french: return "Tiếng Pháp"
+        case .german: return "Tiếng Đức"
+        case .spanish: return "Tiếng Tây Ban Nha"
+        case .thai: return "Tiếng Thái"
         }
+    }
+
+    static func fromCode(_ raw: String) -> SourceLanguage? {
+        let low = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !low.isEmpty else { return nil }
+        if low.hasPrefix("en") { return .english }
+        if low.hasPrefix("zh") || low.hasPrefix("cmn") { return .chinese }
+        if low.hasPrefix("ja") || low.hasPrefix("jp") { return .japanese }
+        if low.hasPrefix("ko") { return .korean }
+        if low.hasPrefix("fr") { return .french }
+        if low.hasPrefix("de") { return .german }
+        if low.hasPrefix("es") { return .spanish }
+        if low.hasPrefix("th") { return .thai }
+        return nil
     }
 }
 
@@ -92,7 +166,23 @@ final class SpeechManager: NSObject {
     private let watchdogQueue = DispatchQueue(label: "ht.speech.watchdog")
 
     private(set) var inputMode: AudioInputMode = .speakerA2DP
-    private(set) var sourceLanguage: SourceLanguage = .english
+    private(set) var sourceLanguage: SourceLanguage = .auto
+    private(set) var detectedLanguage: SourceLanguage = .english
+    private(set) var autoDetectPool: [SourceLanguage] = SourceLanguage.defaultAutoPool
+    private let autoDetector = AutoLanguageDetector()
+    private var latestPrimaryCandidate: AutoLanguageDetector.RecognitionCandidate?
+    private var probeTask: SFSpeechRecognitionTask?
+    private var isProbeRunning = false
+    private var lastProbeCycleDate = Date.distantPast
+    private var probeCursor = 0
+    private var probeBuffers: [AVAudioPCMBuffer] = []
+    private var probeFrameCount: Int = 0
+    private var probeFormat: AVAudioFormat?
+    private var utteranceFloat16kSamples: [Float] = []
+    var effectiveSourceLanguage: SourceLanguage { sourceLanguage.isAuto ? detectedLanguage : sourceLanguage }
+    var currentAutoBadge: String {
+        sourceLanguage.isAuto ? "🌐→\(detectedLanguage.shortBadge)" : sourceLanguage.shortBadge
+    }
     private(set) var isListening = false
     private(set) var isPaused = false
     private(set) var isVietnamesePttActive = false
@@ -141,6 +231,7 @@ final class SpeechManager: NSObject {
     var onBroadcastDiagnostic: ((String) -> Void)?
     var onRouteChanged: ((String) -> Void)?
     var onSignalLevel: ((Float, Int) -> Void)? // (level 0..1, broadcastPacketCount)
+    var onDetectedLanguageChanged: ((SourceLanguage) -> Void)?
     var onSystemNotice: ((String) -> Void)?
     var onError: ((String) -> Void)?
 
@@ -218,12 +309,93 @@ final class SpeechManager: NSObject {
     func setSourceLanguage(_ lang: SourceLanguage) {
         let changed = (sourceLanguage != lang)
         sourceLanguage = lang
-        if changed || sourceRecognizer?.locale.identifier != lang.speechLocaleId {
-            sourceRecognizer = SFSpeechRecognizer(locale: Locale(identifier: lang.speechLocaleId))
+        if !lang.isAuto {
+            detectedLanguage = lang
+            autoDetector.forceLock(lang)
+        }
+        let targetLocale = effectiveSourceLanguage.speechLocaleId
+        if changed || sourceRecognizer?.locale.identifier != targetLocale {
+            sourceRecognizer = SFSpeechRecognizer(locale: Locale(identifier: targetLocale))
         }
         if changed && isListening && !isVietnamesePttActive {
+            latestPrimaryCandidate = nil
             restartRecognitionStream(silent: true)
         }
+    }
+
+    func setAutoDetectPool(_ pool: [SourceLanguage]) {
+        let filtered = pool.filter { !$0.isAuto }
+        autoDetectPool = filtered.isEmpty ? SourceLanguage.defaultAutoPool : filtered
+        autoDetector.updatePool(autoDetectPool)
+        if sourceLanguage.isAuto && !autoDetectPool.contains(detectedLanguage),
+           let first = autoDetectPool.first {
+            detectedLanguage = first
+            sourceRecognizer = SFSpeechRecognizer(locale: Locale(identifier: first.speechLocaleId))
+            onDetectedLanguageChanged?(first)
+            if isListening && !isVietnamesePttActive {
+                restartRecognitionStream(silent: true)
+            }
+        }
+    }
+
+    func applyExternalDetectedLanguage(_ lang: SourceLanguage, confidence: Double, phraseWordCount: Int) {
+        guard sourceLanguage.isAuto, !lang.isAuto else { return }
+        if !autoDetectPool.contains(lang) {
+            autoDetectPool.append(lang)
+            autoDetector.updatePool(autoDetectPool)
+        }
+        if case .switchTo(let winner, _, _) = autoDetector.applyExternalDetection(
+            detectedLanguage: lang,
+            confidence: confidence,
+            phraseWordCount: phraseWordCount
+        ) {
+            commitAutoLanguageSwitch(to: winner, promotedText: nil)
+        }
+    }
+
+    func consumeUtteranceWavForAutoID() -> Data? {
+        guard sourceLanguage.isAuto, !isVietnamesePttActive else { return nil }
+        audioLock.lock()
+        let samples = utteranceFloat16kSamples
+        utteranceFloat16kSamples.removeAll(keepingCapacity: true)
+        audioLock.unlock()
+        // Require >= 0.85s of audio (~13,600 samples at 16kHz) with meaningful vocal energy
+        guard samples.count >= 13_600 else { return nil }
+        return Self.encodeWav16kMono(from: samples)
+    }
+
+    static func encodeWav16kMono(from floatSamples: [Float]) -> Data {
+        let clamped = floatSamples.count > 120_000 ? Array(floatSamples.suffix(120_000)) : floatSamples // max 7.5s
+        let dataSize = UInt32(clamped.count * 2)
+        var wav = Data(capacity: 44 + Int(dataSize))
+        wav.append("RIFF".data(using: .ascii)!)
+        var chunkSize = UInt32(36 + dataSize).littleEndian
+        wav.append(Data(bytes: &chunkSize, count: 4))
+        wav.append("WAVEfmt ".data(using: .ascii)!)
+        var subchunk1: UInt32 = UInt32(16).littleEndian
+        wav.append(Data(bytes: &subchunk1, count: 4))
+        var audioFmt: UInt16 = UInt16(1).littleEndian
+        wav.append(Data(bytes: &audioFmt, count: 2))
+        var channels: UInt16 = UInt16(1).littleEndian
+        wav.append(Data(bytes: &channels, count: 2))
+        var rate: UInt32 = UInt32(16000).littleEndian
+        wav.append(Data(bytes: &rate, count: 4))
+        var byteRate: UInt32 = UInt32(32000).littleEndian
+        wav.append(Data(bytes: &byteRate, count: 4))
+        var blockAlign: UInt16 = UInt16(2).littleEndian
+        wav.append(Data(bytes: &blockAlign, count: 2))
+        var bitsPerSample: UInt16 = UInt16(16).littleEndian
+        wav.append(Data(bytes: &bitsPerSample, count: 2))
+        wav.append("data".data(using: .ascii)!)
+        var subchunk2 = dataSize.littleEndian
+        wav.append(Data(bytes: &subchunk2, count: 4))
+
+        for s in clamped {
+            let v = max(-1.0, min(1.0, s))
+            var pcm = Int16(v * 32767.0).littleEndian
+            wav.append(Data(bytes: &pcm, count: 2))
+        }
+        return wav
     }
 
     func restartRecognitionStream(silent: Bool = false) {
@@ -232,7 +404,7 @@ final class SpeechManager: NSObject {
             guard let self = self, self.isListening, !self.isVietnamesePttActive else { return }
             self.beginRecognitionTask(forVietnamese: false)
             if !silent {
-                self.onSystemNotice?("↻ Đã làm mới Mic (\(self.sourceLanguage.shortBadge))")
+                self.onSystemNotice?("↻ Đã làm mới Mic (\(self.currentAutoBadge))")
             }
         }
     }
@@ -293,11 +465,19 @@ final class SpeechManager: NSObject {
         activeTask = nil
         activeRequest?.endAudio()
         activeRequest = nil
+        probeTask?.cancel()
+        probeTask = nil
+        isProbeRunning = false
+        latestPrimaryCandidate = nil
         nativeConverter = nil
         nativeTargetFormat = nil
         preRollBuffers.removeAll()
         preRollFrameCount = 0
         preRollFormat = nil
+        probeBuffers.removeAll()
+        probeFrameCount = 0
+        probeFormat = nil
+        utteranceFloat16kSamples.removeAll()
         audioLock.unlock()
 
         stopAudioEngineCapture()
@@ -361,6 +541,9 @@ final class SpeechManager: NSObject {
         clearPreRollBuffer()
         latestViPttTranscript = ""
         isVietnamesePttActive = true
+        probeTask?.cancel()
+        probeTask = nil
+        isProbeRunning = false
         if inputMode == .broadcastInternal {
             stopBroadcastReceivers()
             do {
@@ -376,10 +559,13 @@ final class SpeechManager: NSObject {
                 }
                 return
             }
-        } else if !audioEngine.isRunning {
+        } else {
+            // Reconfigure audio session & restart tap cleanly so room audio/Bluetooth HFP never bleeds
             do {
                 try configureAudioSession(forVietnamesePtt: true)
-                try startAudioEngineCapture()
+                if !audioEngine.isRunning || inputMode == .bluetoothHfpMic {
+                    try startAudioEngineCapture()
+                }
             } catch {
                 isVietnamesePttActive = false
                 DispatchQueue.main.async { [weak self] in
@@ -410,6 +596,8 @@ final class SpeechManager: NSObject {
                 stopAudioEngineCapture()
                 try? configureAudioSession(forVietnamesePtt: false)
                 startBroadcastReceivers()
+            } else {
+                try? configureAudioSession(forVietnamesePtt: false)
             }
             beginRecognitionTask(forVietnamese: false)
         }
@@ -438,10 +626,9 @@ final class SpeechManager: NSObject {
 
     private func configureAudioSession(forVietnamesePtt: Bool) throws {
         let session = AVAudioSession.sharedInstance()
-        let hasBluetoothMic = session.availableInputs?.contains(where: { $0.portType == .bluetoothHFP }) == true
-        let effectiveMode: AudioInputMode = forVietnamesePtt
-            ? (hasBluetoothMic ? .bluetoothHfpMic : .speakerA2DP)
-            : inputMode
+        // Never hijack Bluetooth HFP during Vietnamese PTT when user is in A2DP/Broadcast mode:
+        // keep built-in iPhone mic for clean private Vietnamese capture while earbuds stay on A2DP.
+        let effectiveMode: AudioInputMode = forVietnamesePtt ? .speakerA2DP : inputMode
 
         switch effectiveMode {
         case .broadcastInternal:
@@ -705,6 +892,7 @@ final class SpeechManager: NSObject {
         audioLock.unlock()
 
         let rms = sqrt(sumSq / Float(max(1, sampleCount)))
+        appendAutoFloat16kSamples(from: floatBuf, rms: Double(rms))
         appendConvertedFloatBuffer(floatBuf)
         evaluateRmsTurn(rms: Double(rms), threshold: 0.012)
         emitSignal(rms: rms, packetCount: count)
@@ -782,6 +970,8 @@ final class SpeechManager: NSObject {
 
     private func appendWithPreRoll(_ buffer: AVAudioPCMBuffer, recordPreRoll: Bool) {
         let cloned = recordPreRoll ? clonePCMBuffer(buffer) : nil
+        let recordProbe = (recordPreRoll && sourceLanguage.isAuto && !isPaused)
+        let probeClone = recordProbe ? clonePCMBuffer(buffer) : nil
         audioLock.lock()
         let req = activeRequest
         if let c = cloned {
@@ -798,6 +988,20 @@ final class SpeechManager: NSObject {
                 preRollBuffers.removeFirst()
             }
         }
+        if let pc = probeClone {
+            if probeFormat != pc.format {
+                probeBuffers.removeAll()
+                probeFrameCount = 0
+                probeFormat = pc.format
+            }
+            probeBuffers.append(pc)
+            probeFrameCount += Int(pc.frameLength)
+            let maxProbeFrames = max(16000, Int(pc.format.sampleRate * 2.4))
+            while probeFrameCount > maxProbeFrames, let first = probeBuffers.first {
+                probeFrameCount -= Int(first.frameLength)
+                probeBuffers.removeFirst()
+            }
+        }
         audioLock.unlock()
         req?.append(buffer)
     }
@@ -807,6 +1011,43 @@ final class SpeechManager: NSObject {
         preRollBuffers.removeAll()
         preRollFrameCount = 0
         preRollFormat = nil
+        probeBuffers.removeAll()
+        probeFrameCount = 0
+        probeFormat = nil
+        utteranceFloat16kSamples.removeAll()
+        audioLock.unlock()
+    }
+
+    private func appendAutoFloat16kSamples(from buffer: AVAudioPCMBuffer, rms: Double) {
+        guard sourceLanguage.isAuto, !isVietnamesePttActive, !isPaused else { return }
+        guard let ch = buffer.floatChannelData?[0] else { return }
+        let frameCount = Int(buffer.frameLength)
+        guard frameCount > 0 else { return }
+        // Keep audio once voice begins (skip dead silence to save WAV bandwidth)
+        guard rms > 0.009 || !utteranceFloat16kSamples.isEmpty else { return }
+
+        let sr = buffer.format.sampleRate
+        var downsampled: [Float] = []
+        if abs(sr - 16000.0) < 100.0 {
+            downsampled = Array(UnsafeBufferPointer(start: ch, count: frameCount))
+        } else if sr > 16000.0 {
+            let step = max(1.0, sr / 16000.0)
+            downsampled.reserveCapacity(Int(Double(frameCount) / step) + 1)
+            var idx = 0.0
+            while Int(idx) < frameCount {
+                downsampled.append(ch[Int(idx)])
+                idx += step
+            }
+        } else {
+            downsampled = Array(UnsafeBufferPointer(start: ch, count: frameCount))
+        }
+
+        audioLock.lock()
+        utteranceFloat16kSamples.append(contentsOf: downsampled)
+        let maxSamples = 120_000 // 7.5s @ 16kHz
+        if utteranceFloat16kSamples.count > maxSamples {
+            utteranceFloat16kSamples.removeFirst(utteranceFloat16kSamples.count - maxSamples)
+        }
         audioLock.unlock()
     }
 
@@ -884,10 +1125,35 @@ final class SpeechManager: NSObject {
                         }
                     }
                 } else if !self.isPaused {
-                    if res.isFinal {
-                        DispatchQueue.main.async { self.onFinalSpeech?(text) }
-                    } else {
-                        DispatchQueue.main.async { self.onPartialSpeech?(text) }
+                    let avgConf = Self.averageConfidence(of: res.bestTranscription)
+                    let activeLang = self.effectiveSourceLanguage
+                    let candidate = AutoLanguageDetector.RecognitionCandidate(
+                        language: activeLang,
+                        text: text,
+                        averageConfidence: avgConf,
+                        isFinal: res.isFinal
+                    )
+                    self.audioLock.lock()
+                    self.latestPrimaryCandidate = candidate
+                    self.audioLock.unlock()
+
+                    var switchedFromPrimaryText = false
+                    if self.sourceLanguage.isAuto {
+                        let decision = self.autoDetector.evaluate(candidates: [candidate])
+                        if case .switchTo(let newLang, _, _) = decision {
+                            switchedFromPrimaryText = true
+                            DispatchQueue.main.async {
+                                self.commitAutoLanguageSwitch(to: newLang, promotedText: text)
+                            }
+                        }
+                    }
+
+                    if !switchedFromPrimaryText {
+                        if res.isFinal {
+                            DispatchQueue.main.async { self.onFinalSpeech?(text) }
+                        } else {
+                            DispatchQueue.main.async { self.onPartialSpeech?(text) }
+                        }
                     }
                 }
             }
@@ -923,6 +1189,9 @@ final class SpeechManager: NSObject {
             // Renew cleanly every 28s OR if audio has been active while SFSpeechRecognizer stalled >= 8s
             let periodicDue = age >= 28.0
             let silentStall = (audioIdle < 3.0 && speechIdle >= 8.0 && age >= 8.0)
+            if self.sourceLanguage.isAuto && audioIdle < 1.2 && !periodicDue && !silentStall {
+                self.maybeTriggerAutoLanguageProbe(now: now)
+            }
             guard periodicDue || silentStall else { return }
 
             DispatchQueue.main.async { [weak self] in
@@ -967,8 +1236,121 @@ final class SpeechManager: NSObject {
             sum += s * s
         }
         let rms = sqrt(sum / Float(frameCount))
+        appendAutoFloat16kSamples(from: buffer, rms: Double(rms))
         evaluateRmsTurn(rms: Double(rms), threshold: 0.015)
         emitSignal(rms: rms, packetCount: 0)
+    }
+
+    private static func averageConfidence(of transcription: SFTranscription) -> Double {
+        let vals = transcription.segments.map { Double($0.confidence) }.filter { $0 > 0 }
+        guard !vals.isEmpty else { return 0.0 }
+        return vals.reduce(0, +) / Double(vals.count)
+    }
+
+    private func maybeTriggerAutoLanguageProbe(now: Date) {
+        audioLock.lock()
+        guard !isProbeRunning,
+              now.timeIntervalSince(lastProbeCycleDate) >= 2.7,
+              let fmt = probeFormat,
+              probeFrameCount >= Int(fmt.sampleRate * 0.85),
+              !probeBuffers.isEmpty else {
+            audioLock.unlock()
+            return
+        }
+        let challengers = autoDetectPool.filter { $0 != detectedLanguage && !$0.isAuto }
+        guard !challengers.isEmpty else {
+            audioLock.unlock()
+            return
+        }
+        let probeLang = challengers[probeCursor % challengers.count]
+        probeCursor += 1
+        let snapshotBuffers = probeBuffers
+        let primarySnapshot = latestPrimaryCandidate
+        isProbeRunning = true
+        lastProbeCycleDate = now
+        audioLock.unlock()
+
+        DispatchQueue.main.async { [weak self] in
+            self?.runOneShotProbe(language: probeLang, buffers: snapshotBuffers, primaryCandidate: primarySnapshot)
+        }
+    }
+
+    private func runOneShotProbe(
+        language: SourceLanguage,
+        buffers: [AVAudioPCMBuffer],
+        primaryCandidate: AutoLanguageDetector.RecognitionCandidate?
+    ) {
+        guard isListening, sourceLanguage.isAuto, !isPaused, !isVietnamesePttActive,
+              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language.speechLocaleId)),
+              recognizer.isAvailable else {
+            audioLock.lock()
+            isProbeRunning = false
+            audioLock.unlock()
+            return
+        }
+
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = false
+        req.requiresOnDeviceRecognition = false
+        req.taskHint = .dictation
+        for buf in buffers {
+            req.append(buf)
+        }
+        req.endAudio()
+
+        var finished = false
+        var localTask: SFSpeechRecognitionTask?
+        let finishProbe: (AutoLanguageDetector.RecognitionCandidate?) -> Void = { [weak self] probeCand in
+            guard let self = self, !finished else { return }
+            finished = true
+            self.audioLock.lock()
+            self.isProbeRunning = false
+            self.probeTask = nil
+            self.audioLock.unlock()
+
+            guard self.isListening, self.sourceLanguage.isAuto, !self.isVietnamesePttActive, let cand = probeCand else { return }
+            var pool: [AutoLanguageDetector.RecognitionCandidate] = [cand]
+            if let prim = primaryCandidate { pool.append(prim) }
+            if case .switchTo(let winner, _, let promotedText) = self.autoDetector.evaluate(candidates: pool),
+               winner == language {
+                self.commitAutoLanguageSwitch(to: winner, promotedText: promotedText)
+            }
+        }
+
+        localTask = recognizer.recognitionTask(with: req) { result, error in
+            if let res = result, res.isFinal {
+                let text = res.bestTranscription.formattedString
+                let avg = Self.averageConfidence(of: res.bestTranscription)
+                finishProbe(AutoLanguageDetector.RecognitionCandidate(language: language, text: text, averageConfidence: avg, isFinal: true))
+            } else if error != nil {
+                finishProbe(nil)
+            }
+        }
+        audioLock.lock()
+        probeTask = localTask
+        audioLock.unlock()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+            if !finished {
+                localTask?.cancel()
+                finishProbe(nil)
+            }
+        }
+    }
+
+    private func commitAutoLanguageSwitch(to winner: SourceLanguage, promotedText: String?) {
+        guard sourceLanguage.isAuto, !winner.isAuto else { return }
+        guard detectedLanguage != winner else { return }
+        detectedLanguage = winner
+        autoDetector.forceLock(winner)
+        sourceRecognizer = SFSpeechRecognizer(locale: Locale(identifier: winner.speechLocaleId))
+        onDetectedLanguageChanged?(winner)
+        if let text = promotedText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            onPartialSpeech?(text)
+        }
+        if isListening && !isVietnamesePttActive {
+            beginRecognitionTask(forVietnamese: false, replayPreRoll: true)
+        }
     }
 
     private func emitSignal(rms: Float, packetCount: Int) {

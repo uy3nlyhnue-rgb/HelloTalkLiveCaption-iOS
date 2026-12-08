@@ -64,7 +64,7 @@ final class TranslationManager {
     }
 
     func normalizeSpokenSource(_ text: String) -> String {
-        guard sourceLanguage == .english else { return text }
+        guard sourceLanguage == .english || sourceLanguage == .auto else { return text }
         var out = text
         let rules: [(String, String)] = [
             (#"\bgonna\b"#, "going to"),
@@ -111,7 +111,7 @@ final class TranslationManager {
         DispatchQueue.main.async { [weak self] in
             self?.debounceWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
-                self?.queryGoogleNMTWithTranslit(text: normalized, from: sl, to: "vi", cacheKey: cacheKey, romCacheKey: nil, attempt: 0) { [weak self] rawVi, _ in
+                self?.queryGoogleNMTFull(text: normalized, from: sl, to: "vi", cacheKey: cacheKey, romCacheKey: nil, attempt: 0) { [weak self] rawVi, _, _ in
                     let polished = self?.polishNaturalVietnamese(rawVi) ?? rawVi
                     self?.cache.setObject(polished as NSString, forKey: cacheKey as NSString)
                     completion(polished)
@@ -126,6 +126,7 @@ final class TranslationManager {
         text: String,
         contextSentence: String? = nil,
         geminiApiKey: String? = nil,
+        onDetectedLanguage: ((SourceLanguage) -> Void)? = nil,
         onPolish: ((String) -> Void)? = nil,
         completion: @escaping (String) -> Void
     ) {
@@ -177,7 +178,10 @@ final class TranslationManager {
            !ctx.isEmpty,
            (words.count <= 4 || needsContextPronoun) {
             let paired = "\(normalizeSpokenSource(ctx))\n\(normalized)"
-            queryGoogleNMTWithTranslit(text: paired, from: sl, to: "vi", cacheKey: nil, romCacheKey: nil, attempt: 0) { [weak self] full, _ in
+            queryGoogleNMTFull(text: paired, from: sl, to: "vi", cacheKey: nil, romCacheKey: nil, attempt: 0) { [weak self] full, _, detectedCode in
+                if let code = detectedCode, let detLang = SourceLanguage.fromCode(code) {
+                    onDetectedLanguage?(detLang)
+                }
                 let rawReply = full.components(separatedBy: "\n").last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? full
                 let reply = self?.polishNaturalVietnamese(rawReply) ?? rawReply
                 self?.cache.setObject(reply as NSString, forKey: cacheKey as NSString)
@@ -186,7 +190,10 @@ final class TranslationManager {
             return
         }
 
-        queryGoogleNMTWithTranslit(text: normalized, from: sl, to: "vi", cacheKey: cacheKey, romCacheKey: nil, attempt: 0) { [weak self] rawVi, _ in
+        queryGoogleNMTFull(text: normalized, from: sl, to: "vi", cacheKey: cacheKey, romCacheKey: nil, attempt: 0) { [weak self] rawVi, _, detectedCode in
+            if let code = detectedCode, let detLang = SourceLanguage.fromCode(code) {
+                onDetectedLanguage?(detLang)
+            }
             let polished = self?.polishNaturalVietnamese(rawVi) ?? rawVi
             self?.cache.setObject(polished as NSString, forKey: cacheKey as NSString)
             deliverTier1(polished)
@@ -202,7 +209,7 @@ final class TranslationManager {
     func translateViToTargetWithPhonetic(vietnameseText: String, completion: @escaping (String, String) -> Void) {
         let clean = vietnameseText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        let lang = sourceLanguage
+        let lang = sourceLanguage.pttTargetLanguage
         let tl = lang.translateCode
         let key = "vi2\(tl):\(clean)"
         let romKey = "vi2\(tl)_rm:\(clean)"
@@ -212,30 +219,37 @@ final class TranslationManager {
             completion(cached, phonetic)
             return
         }
-        queryGoogleNMTWithTranslit(text: clean, from: "vi", to: tl, cacheKey: key, romCacheKey: romKey, preferSourceTranslit: false) { translated, remoteRm in
+        queryGoogleNMTFull(text: clean, from: "vi", to: tl, cacheKey: key, romCacheKey: romKey, preferSourceTranslit: false) { translated, remoteRm, _ in
             let phonetic = PhoneticHelper.shared.formatPronunciation(targetText: translated, language: lang, remoteTransliteration: remoteRm)
             completion(translated, phonetic)
         }
     }
 
-    /// Looks up a tapped word: returns Vietnamese meaning + pronunciation guide (Vietnamese syllable guide for EN, Pinyin/Romaji/Rom for CJK).
-    func translateWordWithPhonetic(word: String, completion: @escaping (_ vietnamese: String, _ phonetic: String) -> Void) {
+    /// Looks up a tapped word: returns Vietnamese meaning + pronunciation guide (auto-detects exact language if in Auto mode).
+    func translateWordWithPhonetic(
+        word: String,
+        hintLanguage: SourceLanguage? = nil,
+        completion: @escaping (_ vietnamese: String, _ phonetic: String) -> Void
+    ) {
         let clean = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        let lang = sourceLanguage
-        let sl = lang.translateCode
+        let resolvedHint = (hintLanguage?.isAuto == false) ? hintLanguage : nil
+        let initialLang = resolvedHint ?? (sourceLanguage.isAuto ? (AutoLanguageDetector.detectScriptSignal(in: clean)?.language ?? .auto) : sourceLanguage)
+        let sl = initialLang.translateCode
         let cacheKey = "\(sl)2vi_w:\(clean.lowercased())"
         let romCacheKey = "\(sl)2vi_wrm:\(clean.lowercased())"
 
         if let cachedVi = cache.object(forKey: cacheKey as NSString) as String? {
             let cachedRm = cache.object(forKey: romCacheKey as NSString) as String?
-            let guide = PhoneticHelper.shared.formatPronunciation(targetText: clean, language: lang, remoteTransliteration: cachedRm)
+            let phonLang = initialLang.isAuto ? (AutoLanguageDetector.detectScriptSignal(in: clean)?.language ?? .english) : initialLang
+            let guide = PhoneticHelper.shared.formatPronunciation(targetText: clean, language: phonLang, remoteTransliteration: cachedRm)
             completion(cachedVi, guide)
             return
         }
 
-        queryGoogleNMTWithTranslit(text: clean, from: sl, to: "vi", cacheKey: cacheKey, romCacheKey: romCacheKey, preferSourceTranslit: true) { rawVi, remoteRm in
-            let guide = PhoneticHelper.shared.formatPronunciation(targetText: clean, language: lang, remoteTransliteration: remoteRm)
+        queryGoogleNMTFull(text: clean, from: sl, to: "vi", cacheKey: cacheKey, romCacheKey: romCacheKey, preferSourceTranslit: true) { rawVi, remoteRm, detectedCode in
+            let finalLang = (detectedCode.flatMap { SourceLanguage.fromCode($0) }) ?? (initialLang.isAuto ? .english : initialLang)
+            let guide = PhoneticHelper.shared.formatPronunciation(targetText: clean, language: finalLang, remoteTransliteration: remoteRm)
             completion(rawVi, guide)
         }
     }
@@ -245,20 +259,43 @@ final class TranslationManager {
     }
 
     private func lookupFast(_ cacheKey: String, rawNormalized: String) -> String? {
-        if sourceLanguage == .english {
+        if sourceLanguage == .english || sourceLanguage == .auto {
             let norm = rawNormalized.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:"))
             if let idiom = conversationalIdioms[norm] { return idiom }
         }
         return cache.object(forKey: cacheKey as NSString) as String?
     }
 
+    static func parseGoogleSingleResponse(_ data: Data, preferSourceTranslit: Bool = false) -> (translated: String, translit: String?, detectedCode: String?)? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
+              let segments = root.first as? [[Any]] else {
+            return nil
+        }
+        let joined = segments.compactMap { $0.first as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !joined.isEmpty else { return nil }
+
+        let translitParts = segments.compactMap { seg -> String? in
+            guard seg.first is NSNull else { return nil }
+            if preferSourceTranslit, seg.count >= 4, let srcRm = seg[3] as? String, !srcRm.isEmpty {
+                return srcRm
+            }
+            if seg.count >= 3, let dstRm = seg[2] as? String, !dstRm.isEmpty {
+                return dstRm
+            }
+            return nil
+        }
+        let remoteRm = translitParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let detectedCode = root.count >= 3 ? (root[2] as? String) : nil
+        return (joined, remoteRm.isEmpty ? nil : remoteRm, detectedCode)
+    }
+
     private func queryGoogleNMT(text: String, from sl: String, to tl: String, cacheKey: String?, completion: @escaping (String) -> Void) {
-        queryGoogleNMTWithTranslit(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: nil) { translated, _ in
+        queryGoogleNMTFull(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: nil) { translated, _, _ in
             completion(translated)
         }
     }
 
-    private func queryGoogleNMTWithTranslit(
+    private func queryGoogleNMTFull(
         text: String,
         from sl: String,
         to tl: String,
@@ -266,7 +303,7 @@ final class TranslationManager {
         romCacheKey: String?,
         preferSourceTranslit: Bool = false,
         attempt: Int = 0,
-        completion: @escaping (String, String?) -> Void
+        completion: @escaping (String, String?, String?) -> Void
     ) {
         var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
         comps?.queryItems = [
@@ -284,40 +321,27 @@ final class TranslationManager {
 
         session.dataTask(with: req) { [weak self] data, _, err in
             if let data = data, err == nil,
-               let root = try? JSONSerialization.jsonObject(with: data) as? [Any],
-               let segments = root.first as? [[Any]] {
-                let joined = segments.compactMap { $0.first as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
-                if !joined.isEmpty {
-                    let translitParts = segments.compactMap { seg -> String? in
-                        guard seg.first is NSNull else { return nil }
-                        if preferSourceTranslit, seg.count >= 4, let srcRm = seg[3] as? String, !srcRm.isEmpty {
-                            return srcRm
-                        }
-                        if seg.count >= 3, let dstRm = seg[2] as? String, !dstRm.isEmpty {
-                            return dstRm
-                        }
-                        return nil
-                    }
-                    let remoteRm = translitParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let ck = cacheKey {
-                        self?.cache.setObject(joined as NSString, forKey: ck as NSString)
-                    }
-                    if let rck = romCacheKey, !remoteRm.isEmpty {
-                        self?.cache.setObject(remoteRm as NSString, forKey: rck as NSString)
-                    }
-                    DispatchQueue.main.async {
-                        completion(joined, remoteRm.isEmpty ? nil : remoteRm)
-                    }
-                    return
+               let parsed = Self.parseGoogleSingleResponse(data, preferSourceTranslit: preferSourceTranslit) {
+                if let ck = cacheKey {
+                    self?.cache.setObject(parsed.translated as NSString, forKey: ck as NSString)
                 }
+                if let rck = romCacheKey, let rm = parsed.translit, !rm.isEmpty {
+                    self?.cache.setObject(rm as NSString, forKey: rck as NSString)
+                }
+                DispatchQueue.main.async {
+                    completion(parsed.translated, parsed.translit, parsed.detectedCode)
+                }
+                return
             }
 
             if attempt == 0 {
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                    self?.queryGoogleNMTWithTranslit(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: romCacheKey, preferSourceTranslit: preferSourceTranslit, attempt: 1, completion: completion)
+                    self?.queryGoogleNMTFull(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: romCacheKey, preferSourceTranslit: preferSourceTranslit, attempt: 1, completion: completion)
                 }
-            } else {
-                self?.queryMyMemoryFallback(text: text, from: sl, to: tl, cacheKey: cacheKey, completion: completion)
+            } else if sl != "auto" {
+                self?.queryMyMemoryFallback(text: text, from: sl, to: tl, cacheKey: cacheKey) { translated, rm in
+                    completion(translated, rm, nil)
+                }
             }
         }.resume()
     }
@@ -381,6 +405,94 @@ final class TranslationManager {
             guard !raw.isEmpty, raw.count <= max(80, sourceText.count * 4) else { return }
             DispatchQueue.main.async {
                 completion(raw)
+            }
+        }.resume()
+    }
+
+    static func parseGeminiAudioAutoResult(_ rawText: String) -> (language: SourceLanguage, transcript: String, vietnamese: String)? {
+        let cleaned = rawText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "```json", with: "")
+            .replacingOccurrences(of: "```", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if let data = cleaned.data(using: .utf8),
+           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let langCode = dict["lang"] as? String,
+           let lang = SourceLanguage.fromCode(langCode),
+           let transcript = (dict["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let vi = (dict["vi"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !transcript.isEmpty, !vi.isEmpty {
+            return (lang, transcript, vi)
+        }
+
+        let parts = cleaned.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map {
+            String($0).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if parts.count == 3,
+           let lang = SourceLanguage.fromCode(parts[0]),
+           !parts[1].isEmpty, !parts[2].isEmpty {
+            return (lang, parts[1], parts[2])
+        }
+        return nil
+    }
+
+    /// Tier-2 Multimodal Audio Auto-ID: sends voiced PCM16 WAV to Gemini 2.0 Flash (only when user provides API Key)
+    /// to identify any spoken language across EN/ZH/JA/KO/FR/DE/ES/TH, transcribe accurately, and translate to Vietnamese.
+    func recognizeAndTranslateWithGeminiAudio(
+        wavData: Data,
+        poolLanguages: [SourceLanguage],
+        apiKey: String,
+        completion: @escaping ((language: SourceLanguage, transcript: String, vietnamese: String)?) -> Void
+    ) {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard key.count > 15, wavData.count > 1000,
+              let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(key)") else {
+            return
+        }
+
+        let codes = poolLanguages.filter { !$0.isAuto }.map { $0.translateCode }.joined(separator: ", ")
+        let prompt = """
+        Listen to this short HelloTalk voice clip.
+        1. Identify the primary spoken language code (prefer one of: \(codes); if silent/noise reply EMPTY).
+        2. Transcribe accurately in the original script.
+        3. Translate naturally into conversational Vietnamese (xưng mình - bạn).
+        Return ONLY valid JSON: {"lang":"<code>","text":"<transcript>","vi":"<vietnamese>"}
+        """
+
+        let body: [String: Any] = [
+            "contents": [[
+                "parts": [
+                    ["inline_data": ["mime_type": "audio/wav", "data": wavData.base64EncodedString()]],
+                    ["text": prompt]
+                ]
+            ]],
+            "generationConfig": ["temperature": 0.1]
+        ]
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4.5
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        session.dataTask(with: req) { [weak self] data, response, err in
+            guard let data = data, err == nil,
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let candidates = root["candidates"] as? [[String: Any]],
+                  let content = candidates.first?["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]],
+                  let rawText = parts.first?["text"] as? String else {
+                return
+            }
+            guard !rawText.uppercased().contains("EMPTY"),
+                  let parsed = Self.parseGeminiAudioAutoResult(rawText) else {
+                return
+            }
+            let polishedVi = self?.polishNaturalVietnamese(parsed.vietnamese) ?? parsed.vietnamese
+            DispatchQueue.main.async {
+                completion((parsed.language, parsed.transcript, polishedVi))
             }
         }.resume()
     }

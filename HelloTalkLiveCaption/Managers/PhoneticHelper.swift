@@ -50,7 +50,14 @@ final class PhoneticHelper {
         switch language {
         case .english:
             return pronounceEnglishSentence(targetText)
-        case .chinese, .japanese, .korean:
+        case .auto:
+            if let detected = AutoLanguageDetector.detectScriptSignal(in: targetText)?.language, detected != .english {
+                return remote.isEmpty ? targetText : remote
+            }
+            return remote.isEmpty ? pronounceEnglishSentence(targetText) : remote
+        case .chinese, .japanese, .korean, .thai:
+            return remote.isEmpty ? targetText : remote
+        case .french, .german, .spanish:
             return remote.isEmpty ? targetText : remote
         }
     }

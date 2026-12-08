@@ -19,24 +19,30 @@ final class MainViewController: UIViewController {
 
     private struct TranscriptTurn {
         let id = UUID()
-        let english: String
+        var english: String
         var vietnamese: String
         let accentColor: UIColor
         let speakerTag: String
+        var sourceBadge: String = "🇺🇸 EN"
     }
 
     private final class TranscriptCardView: UIView {
         let turnId: UUID
+        private let speakerTag: String
+        private let speakerLabel: UILabel
+        private let enTextView: UITextView?
         private let viLabel: UILabel?
         private let viFont: UIFont
         private let viColor: UIColor
 
         init(turn: TranscriptTurn, displayMode: CaptionDisplayMode, sourceBadge: String, onWordTapTarget: Any?, onWordTapAction: Selector) {
             self.turnId = turn.id
+            self.speakerTag = turn.speakerTag
             self.viFont = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 15.5 : 14, weight: .medium)
             self.viColor = HTTheme.skyCyan
 
             var createdViLabel: UILabel?
+            var createdEnTextView: UITextView?
             let col = UIStackView()
             col.axis = .vertical
             col.spacing = 4
@@ -58,6 +64,7 @@ final class MainViewController: UIViewController {
             speakerLbl.text = "\(turn.speakerTag) • \(sourceBadge)"
             speakerLbl.textColor = HTTheme.textMuted
             speakerLbl.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
+            self.speakerLabel = speakerLbl
 
             topMeta.addArrangedSubview(dot)
             topMeta.addArrangedSubview(speakerLbl)
@@ -82,6 +89,7 @@ final class MainViewController: UIViewController {
                     ]
                 )
                 enTv.addGestureRecognizer(UITapGestureRecognizer(target: onWordTapTarget, action: onWordTapAction))
+                createdEnTextView = enTv
                 col.addArrangedSubview(enTv)
             }
 
@@ -97,6 +105,7 @@ final class MainViewController: UIViewController {
                 col.addArrangedSubview(viLbl)
             }
 
+            self.enTextView = createdEnTextView
             self.viLabel = createdViLabel
             super.init(frame: .zero)
 
@@ -117,6 +126,22 @@ final class MainViewController: UIViewController {
 
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
+        }
+
+        func updateSourceAndTranslation(sourceText: String, vietnamese: String, sourceBadge: String) {
+            speakerLabel.text = "\(speakerTag) • \(sourceBadge)"
+            if let enTv = enTextView {
+                let cardParagraph = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
+                enTv.attributedText = NSAttributedString(
+                    string: PiPCaptionContentViewController.normalizeWrappableText(sourceText),
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
+                        .foregroundColor: UIColor.white,
+                        .paragraphStyle: cardParagraph
+                    ]
+                )
+            }
+            updateVietnamese(vietnamese)
         }
 
         func updateVietnamese(_ text: String) {
@@ -743,12 +768,23 @@ final class MainViewController: UIViewController {
         isAutoSpeakPtt = ud.bool(forKey: "auto_speak_ptt")
         isPipCenterVietnamesePtt = ud.object(forKey: "pip_center_vi_ptt") as? Bool ?? true
 
-        let savedLang = SourceLanguage(rawValue: ud.integer(forKey: "source_lang")) ?? .english
+        let savedLang: SourceLanguage
+        if let raw = ud.object(forKey: "source_lang") as? Int, let parsed = SourceLanguage(rawValue: raw) {
+            savedLang = parsed
+        } else {
+            savedLang = .auto
+        }
+        if let savedPoolRaws = ud.array(forKey: "auto_detect_pool") as? [Int] {
+            let pool = savedPoolRaws.compactMap { SourceLanguage(rawValue: $0) }.filter { !$0.isAuto }
+            if !pool.isEmpty {
+                SpeechManager.shared.setAutoDetectPool(pool)
+            }
+        }
         SpeechManager.shared.setSourceLanguage(savedLang)
         TranslationManager.shared.setSourceLanguage(savedLang)
-        langButton.setTitle("\(savedLang.shortBadge) ▾", for: .normal)
+        langButton.setTitle("\(SpeechManager.shared.currentAutoBadge) ▾", for: .normal)
         pttButton.setTitle(savedLang.pttButtonTitle, for: .normal)
-        PiPManager.shared.contentVC.setSourceBadge(savedLang.shortBadge)
+        PiPManager.shared.contentVC.setSourceBadge(SpeechManager.shared.currentAutoBadge)
 
         let savedMode = AudioInputMode(rawValue: ud.integer(forKey: "audio_input_mode")) ?? .speakerA2DP
         audioModeSegment.selectedSegmentIndex = savedMode.rawValue
@@ -991,6 +1027,16 @@ final class MainViewController: UIViewController {
             guard let self = self else { return }
             self.segmenter.commitPendingBeforeTaskRenewal(filterFillers: self.isFilterFillers)
         }
+        SpeechManager.shared.onDetectedLanguageChanged = { [weak self] detectedLang in
+            guard let self = self else { return }
+            let badge = SpeechManager.shared.currentAutoBadge
+            self.langButton.setTitle("\(badge) ▾", for: .normal)
+            PiPManager.shared.contentVC.setSourceBadge(badge)
+            if self.isRunning {
+                self.pttBannerLabel.isHidden = false
+                self.pttBannerLabel.text = "🌐 Tự nhận dạng: \(detectedLang.shortBadge) (\(detectedLang.displayNameVi)) → Tiếng Việt"
+            }
+        }
         transcriptScroll.delegate = self
         scrollToLatestButton.addTarget(self, action: #selector(onScrollToLatestTapped), for: .touchUpInside)
         SpeechManager.shared.onSpeakerTurnPause = { [weak self] in
@@ -1132,14 +1178,21 @@ final class MainViewController: UIViewController {
     }
 
     @objc private func onLangTapped() {
-        let sheet = UIAlertController(title: "Ngôn ngữ người nói", message: "Chọn ngôn ngữ bạn đang nghe trên HelloTalk:", preferredStyle: .actionSheet)
+        let sheet = UIAlertController(
+            title: "Ngôn ngữ người nói",
+            message: "Chọn 'Tự nhận dạng (Auto)' để app tự bắt ngôn ngữ, hoặc chọn cố định 1 thứ tiếng:",
+            preferredStyle: .actionSheet
+        )
         let current = SpeechManager.shared.sourceLanguage
-        for lang in SourceLanguage.allCases {
+        for lang in SourceLanguage.pickerOrder {
             let mark = (lang == current) ? "✓ " : ""
             sheet.addAction(UIAlertAction(title: "\(mark)\(lang.shortBadge) — \(lang.displayNameVi)", style: .default) { [weak self] _ in
                 self?.applySourceLanguage(lang)
             })
         }
+        sheet.addAction(UIAlertAction(title: "⚙ Nhóm ngôn ngữ ưu tiên cho Auto...", style: .default) { [weak self] _ in
+            self?.showAutoPoolSelector()
+        })
         sheet.addAction(UIAlertAction(title: "Đóng", style: .cancel))
         if let pop = sheet.popoverPresentationController {
             pop.sourceView = langButton
@@ -1148,22 +1201,58 @@ final class MainViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private func showAutoPoolSelector() {
+        var selected = Set(SpeechManager.shared.autoDetectPool)
+        func presentPoolMenu() {
+            let alert = UIAlertController(
+                title: "⚙ Nhóm ngôn ngữ cho chế độ Auto",
+                message: "Bấm để bật/tắt ngôn ngữ trong nhóm dò nhanh miễn phí (hoặc dán Gemini API Key để tự nghe cả 8+ tiếng):",
+                preferredStyle: .actionSheet
+            )
+            for lang in SourceLanguage.concreteLanguages {
+                let mark = selected.contains(lang) ? "✅ " : "⬜ "
+                alert.addAction(UIAlertAction(title: "\(mark)\(lang.shortBadge) \(lang.displayNameVi)", style: .default) { _ in
+                    if selected.contains(lang), selected.count > 1 {
+                        selected.remove(lang)
+                    } else {
+                        selected.insert(lang)
+                    }
+                    let ordered = SourceLanguage.concreteLanguages.filter { selected.contains($0) }
+                    UserDefaults.standard.set(ordered.map { $0.rawValue }, forKey: "auto_detect_pool")
+                    SpeechManager.shared.setAutoDetectPool(ordered)
+                    presentPoolMenu()
+                })
+            }
+            alert.addAction(UIAlertAction(title: "Xong", style: .cancel))
+            if let pop = alert.popoverPresentationController {
+                pop.sourceView = langButton
+                pop.sourceRect = langButton.bounds
+            }
+            present(alert, animated: true)
+        }
+        presentPoolMenu()
+    }
+
     private func applySourceLanguage(_ lang: SourceLanguage) {
         UserDefaults.standard.set(lang.rawValue, forKey: "source_lang")
         SpeechManager.shared.setSourceLanguage(lang)
         TranslationManager.shared.setSourceLanguage(lang)
-        langButton.setTitle("\(lang.shortBadge) ▾", for: .normal)
+        let badge = SpeechManager.shared.currentAutoBadge
+        langButton.setTitle("\(badge) ▾", for: .normal)
         pttButton.setTitle(lang.pttButtonTitle, for: .normal)
-        PiPManager.shared.contentVC.setSourceBadge(lang.shortBadge)
+        PiPManager.shared.contentVC.setSourceBadge(badge)
         updateRouteIndicator()
         pttBannerLabel.isHidden = false
-        pttBannerLabel.text = "🌐 Đã chuyển sang dịch \(lang.displayNameVi) → Tiếng Việt"
+        pttBannerLabel.text = lang.isAuto
+            ? "🌐 Đã bật Tự nhận dạng (Auto) → Tiếng Việt (Nói Việt vẫn dịch sang Anh)"
+            : "🌐 Đã chuyển sang dịch \(lang.displayNameVi) → Tiếng Việt"
     }
 
     @objc private func onQuickTextTranslateTapped() {
         let lang = SpeechManager.shared.sourceLanguage
+        let replyTarget = lang.pttTargetLanguage
         let alert = UIAlertController(
-            title: "⌨️ Dịch chữ nhanh (\(lang.shortBadge) ⇄ 🇻🇳)",
+            title: "⌨️ Dịch chữ nhanh (\(SpeechManager.shared.currentAutoBadge) ⇄ 🇻🇳)",
             message: "Gõ hoặc dán câu tiếng Việt (để trả lời) hoặc câu ngoại ngữ vừa copy từ HelloTalk:",
             preferredStyle: .alert
         )
@@ -1173,11 +1262,11 @@ final class MainViewController: UIViewController {
                 tf.text = clip
             }
         }
-        alert.addAction(UIAlertAction(title: "Việt → \(lang.shortBadge)", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: "Việt → \(replyTarget.shortBadge)", style: .default) { [weak self] _ in
             guard let text = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
             TranslationManager.shared.translateViToTargetWithPhonetic(vietnameseText: text) { translated, phonetic in
                 UIPasteboard.general.string = translated
-                self?.presentTranslatedReply(translated, phonetic: phonetic, language: lang)
+                self?.presentTranslatedReply(translated, phonetic: phonetic, language: replyTarget)
             }
         })
         alert.addAction(UIAlertAction(title: "\(lang.shortBadge) → Việt", style: .default) { [weak self] _ in
@@ -1299,14 +1388,18 @@ final class MainViewController: UIViewController {
         onWordTapped(word)
     }
 
-    private func speakWordSlowly(_ word: String) {
+    private func speakWordSlowly(_ word: String, languageHint: SourceLanguage? = nil) {
         let clean = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         if ttsSynth.isSpeaking {
             ttsSynth.stopSpeaking(at: .immediate)
         }
+        let detected = languageHint
+            ?? (SpeechManager.shared.sourceLanguage.isAuto
+                ? (AutoLanguageDetector.detectScriptSignal(in: clean)?.language ?? SpeechManager.shared.effectiveSourceLanguage)
+                : SpeechManager.shared.sourceLanguage)
         let utter = AVSpeechUtterance(string: clean)
-        utter.voice = AVSpeechSynthesisVoice(language: SpeechManager.shared.sourceLanguage.speechLocaleId)
+        utter.voice = AVSpeechSynthesisVoice(language: detected.speechLocaleId)
         utter.rate = 0.45
         utter.volume = 1.0
         ttsSynth.speak(utter)
@@ -1315,8 +1408,10 @@ final class MainViewController: UIViewController {
     func onWordTapped(_ rawWord: String) {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'-"))
         let cleaned = rawWord.unicodeScalars.filter { allowed.contains($0) }.map(String.init).joined()
-        let lang = SpeechManager.shared.sourceLanguage
-        let minLen = (lang == .english) ? 2 : 1
+        let activeLang = SpeechManager.shared.effectiveSourceLanguage
+        let scriptLang = AutoLanguageDetector.detectScriptSignal(in: cleaned)?.language
+        let lang = scriptLang ?? activeLang
+        let minLen = (lang == .english || lang == .french || lang == .german || lang == .spanish) ? 2 : 1
         guard cleaned.count >= minLen else { return }
 
         let instantPhonetic = (lang == .english)
@@ -1336,9 +1431,9 @@ final class MainViewController: UIViewController {
             phonetic: instantPhonetic,
             meaning: "đang dịch..."
         )
-        speakWordSlowly(cleaned)
+        speakWordSlowly(cleaned, languageHint: lang)
 
-        TranslationManager.shared.translateWordWithPhonetic(word: cleaned) { [weak self] vi, phonetic in
+        TranslationManager.shared.translateWordWithPhonetic(word: cleaned, hintLanguage: SpeechManager.shared.sourceLanguage.isAuto ? scriptLang : lang) { [weak self] vi, phonetic in
             guard let self = self, self.selectedWord == cleaned else { return }
             self.selectedWordVi = vi
             self.selectedWordPhonetic = phonetic
@@ -1420,6 +1515,10 @@ final class MainViewController: UIViewController {
                 text: finalEn,
                 contextSentence: prevCtx,
                 geminiApiKey: geminiKey,
+                onDetectedLanguage: { detLang in
+                    let wc = AutoLanguageDetector.wordCount(of: finalEn)
+                    SpeechManager.shared.applyExternalDetectedLanguage(detLang, confidence: 0.85, phraseWordCount: wc)
+                },
                 onPolish: { [weak self] polishedVi in
                     guard let self = self else { return }
                     if self.lastCommittedEn == finalEn { self.lastCommittedVi = polishedVi }
@@ -1434,6 +1533,39 @@ final class MainViewController: UIViewController {
                 }
             )
         }
+
+        // Tier-2 Multimodal Audio Auto-ID: if Gemini API Key is present in Auto mode,
+        // verify spoken language directly from captured audio and upgrade text/translation if needed.
+        if SpeechManager.shared.sourceLanguage.isAuto,
+           let wav = SpeechManager.shared.consumeUtteranceWavForAutoID(),
+           let key = geminiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           key.count > 15 {
+            TranslationManager.shared.recognizeAndTranslateWithGeminiAudio(
+                wavData: wav,
+                poolLanguages: SpeechManager.shared.autoDetectPool,
+                apiKey: key
+            ) { [weak self] result in
+                guard let self = self, let res = result else { return }
+                let wc = AutoLanguageDetector.wordCount(of: res.transcript)
+                SpeechManager.shared.applyExternalDetectedLanguage(res.language, confidence: 0.96, phraseWordCount: wc)
+                let newBadge = res.language.shortBadge
+                self.updateTranscriptTurnSourceAndTranslation(
+                    turnId: turnId,
+                    sourceText: res.transcript,
+                    vietnamese: res.vietnamese,
+                    sourceBadge: newBadge
+                )
+                PiPManager.shared.contentVC.updateCommittedSentenceAndTranslation(
+                    oldOriginal: finalEn,
+                    newOriginal: res.transcript,
+                    newVietnamese: res.vietnamese
+                )
+                if self.lastCommittedEn == finalEn {
+                    self.lastCommittedEn = res.transcript
+                    self.lastCommittedVi = res.vietnamese
+                }
+            }
+        }
     }
 
     @discardableResult
@@ -1446,7 +1578,9 @@ final class MainViewController: UIViewController {
     ) -> UUID {
         let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
 
-        let turn = TranscriptTurn(english: english, vietnamese: vietnamese, accentColor: accentColor, speakerTag: speakerTag)
+        let badge = SpeechManager.shared.currentAutoBadge
+        var turn = TranscriptTurn(english: english, vietnamese: vietnamese, accentColor: accentColor, speakerTag: speakerTag)
+        turn.sourceBadge = badge
         historyTurns.append(turn)
 
         var nextAnchor = anchor
@@ -1467,7 +1601,7 @@ final class MainViewController: UIViewController {
         let card = TranscriptCardView(
             turn: turn,
             displayMode: displayMode,
-            sourceBadge: SpeechManager.shared.sourceLanguage.shortBadge,
+            sourceBadge: turn.sourceBadge,
             onWordTapTarget: self,
             onWordTapAction: #selector(handleTranscriptWordTap(_:))
         )
@@ -1510,6 +1644,29 @@ final class MainViewController: UIViewController {
         }
     }
 
+    func updateTranscriptTurnSourceAndTranslation(turnId: UUID, sourceText: String, vietnamese: String, sourceBadge: String) {
+        guard let idx = historyTurns.firstIndex(where: { $0.id == turnId }) else { return }
+        historyTurns[idx].english = sourceText
+        historyTurns[idx].vietnamese = vietnamese
+        historyTurns[idx].sourceBadge = sourceBadge
+        guard let card = cardViewsByTurnId[turnId] else { return }
+
+        let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
+        UIView.performWithoutAnimation {
+            card.updateSourceAndTranslation(sourceText: sourceText, vietnamese: vietnamese, sourceBadge: sourceBadge)
+            view.layoutIfNeeded()
+            transcriptScroll.layoutIfNeeded()
+        }
+
+        if isTranscriptPinnedToBottom {
+            scrollTranscriptToBottom(animated: false)
+            scrollToLatestButton.isHidden = true
+        } else {
+            restoreTranscriptAnchor(anchor)
+            scrollToLatestButton.isHidden = false
+        }
+    }
+
     private func rebuildTranscriptCards() {
         let priorAnchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
         let anchorTurnId = priorAnchor?.card.turnId
@@ -1525,7 +1682,7 @@ final class MainViewController: UIViewController {
                 let card = TranscriptCardView(
                     turn: turn,
                     displayMode: displayMode,
-                    sourceBadge: SpeechManager.shared.sourceLanguage.shortBadge,
+                    sourceBadge: turn.sourceBadge,
                     onWordTapTarget: self,
                     onWordTapAction: #selector(handleTranscriptWordTap(_:))
                 )
@@ -1775,9 +1932,14 @@ final class MainViewController: UIViewController {
             finishVietnamesePttCapture()
             return
         }
+        if ttsSynth.isSpeaking {
+            ttsSynth.stopSpeaking(at: .immediate)
+        }
         pttDownTime = Date()
         pttButton.setTitle("🔴 Đang nghe...", for: .normal)
         pttButton.backgroundColor = HTTheme.coral
+        pttBannerLabel.isHidden = false
+        pttBannerLabel.text = "🔇 Đang nghe Nói Việt (cách ly mic, không lẫn room)..."
         PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
         SpeechManager.shared.startVietnamesePtt()
     }
@@ -1791,9 +1953,14 @@ final class MainViewController: UIViewController {
         if isPttHandsFree {
             finishVietnamesePttCapture()
         } else {
+            if ttsSynth.isSpeaking {
+                ttsSynth.stopSpeaking(at: .immediate)
+            }
             isPttHandsFree = true
             pttButton.setTitle("⏹ Bấm để dịch", for: .normal)
             pttButton.backgroundColor = HTTheme.coral
+            pttBannerLabel.isHidden = false
+            pttBannerLabel.text = "🔇 Đang nghe Nói Việt (cách ly mic, không lẫn room)..."
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
             SpeechManager.shared.startVietnamesePtt(autoFinishOnSilence: true)
         }
@@ -1816,8 +1983,8 @@ final class MainViewController: UIViewController {
 
     private func finishVietnamesePttCapture() {
         isPttHandsFree = false
-        let lang = SpeechManager.shared.sourceLanguage
-        pttButton.setTitle(lang.pttButtonTitle, for: .normal)
+        let targetLang = SpeechManager.shared.sourceLanguage.pttTargetLanguage
+        pttButton.setTitle(SpeechManager.shared.sourceLanguage.pttButtonTitle, for: .normal)
         pttButton.backgroundColor = HTTheme.elevated
 
         let viSpoken = SpeechManager.shared.finishVietnamesePtt()
@@ -1828,9 +1995,9 @@ final class MainViewController: UIViewController {
         }
 
         pttBannerLabel.isHidden = false
-        pttBannerLabel.text = "⚡ Đang dịch: \"\(viSpoken)\"..."
+        pttBannerLabel.text = "⚡ Đang dịch sang \(targetLang.displayNameVi): \"\(viSpoken)\"..."
         TranslationManager.shared.translateViToTargetWithPhonetic(vietnameseText: viSpoken) { [weak self] targetText, phonetic in
-            self?.presentTranslatedReply(targetText, phonetic: phonetic, language: lang)
+            self?.presentTranslatedReply(targetText, phonetic: phonetic, language: targetLang)
         }
     }
 
@@ -1845,7 +2012,8 @@ final class MainViewController: UIViewController {
             translatedTarget: targetText,
             phoneticGuide: phonetic
         )
-        if isAutoSpeakPtt {
+        // Only auto-speak out loud when Live Room capture is NOT active, preventing mic/room bleed
+        if isAutoSpeakPtt && !isRunning {
             let utter = AVSpeechUtterance(string: targetText)
             utter.voice = AVSpeechSynthesisVoice(language: language.speechLocaleId)
             utter.rate = 0.48

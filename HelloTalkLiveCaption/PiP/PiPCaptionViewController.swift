@@ -315,6 +315,21 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
+    func updateCommittedSentenceAndTranslation(oldOriginal: String, newOriginal: String, newVietnamese: String) {
+        guard !oldOriginal.isEmpty, !newOriginal.isEmpty, !newVietnamese.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if let idx = self.committedHistory.lastIndex(where: { $0.orig == oldOriginal }) {
+                self.committedHistory[idx] = CaptionEntry(orig: newOriginal, vi: newVietnamese)
+            }
+            if self.activeEnText == oldOriginal {
+                self.activeEnText = newOriginal
+                self.activeViText = newVietnamese
+            }
+            self.onStateUpdated?()
+        }
+    }
+
     func pushCommittedSentence(english: String, vietnamese: String, previousEn: String?, previousVi: String?) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
