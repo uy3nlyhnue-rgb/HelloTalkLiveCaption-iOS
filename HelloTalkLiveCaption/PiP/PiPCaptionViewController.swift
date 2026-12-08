@@ -95,6 +95,7 @@ final class PiPCaptionContentViewController: UIViewController {
     private var committedHistory: [CaptionEntry] = []
     private(set) var activeEnText = "HelloTalk Live Caption"
     private(set) var activeViText = "Sẵn sàng nghe & dịch tiếng Việt..."
+    private(set) var activeViIsDraft = false
     private(set) var quickReplyText = ""
     private(set) var pttStatusText = ""
     private(set) var pttPhoneticText = ""
@@ -287,11 +288,14 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
-    func updateActiveCaption(english: String, vietnamese: String) {
+    func updateActiveCaption(english: String, vietnamese: String, isDraft: Bool = true) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             if !english.isEmpty { self.activeEnText = english }
-            if !vietnamese.isEmpty { self.activeViText = vietnamese }
+            if !vietnamese.isEmpty {
+                self.activeViText = vietnamese
+                self.activeViIsDraft = isDraft
+            }
             if !english.isEmpty,
                let idx = self.committedHistory.lastIndex(where: { $0.orig == english }),
                !vietnamese.isEmpty {
@@ -310,6 +314,7 @@ final class PiPCaptionContentViewController: UIViewController {
             }
             if self.activeEnText == english {
                 self.activeViText = vietnamese
+                self.activeViIsDraft = false
             }
             self.onStateUpdated?()
         }
@@ -343,6 +348,7 @@ final class PiPCaptionContentViewController: UIViewController {
             }
             self.activeEnText = english
             self.activeViText = vietnamese
+            self.activeViIsDraft = true
             self.onStateUpdated?()
         }
     }
@@ -994,7 +1000,7 @@ final class PiPCaptionContentViewController: UIViewController {
             let compactViY = (displayMode == .bilingual) ? min(snap.viSlotRect.minY, activeEnActualBottom + 3) : snap.viSlotRect.minY
             let maxCompactViH = max(snap.viSlotRect.height, snap.dividerY - 3 - compactViY)
             let fittedVi = Self.fitTailText(
-                "🇻🇳 \(activeViText)",
+                (activeViIsDraft ? "🇻🇳 ✎ \(activeViText)" : "🇻🇳 \(activeViText)"),
                 font: viFont,
                 maxWidth: snap.viSlotRect.width,
                 maxHeight: maxCompactViH,

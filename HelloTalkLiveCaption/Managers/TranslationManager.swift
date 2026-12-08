@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 /// Bilingual Google Neural NMT client with 0ms LRU memory cache & HelloTalk idiom resolver.
 final class TranslationManager {
@@ -11,6 +12,47 @@ final class TranslationManager {
 
     func setSourceLanguage(_ lang: SourceLanguage) {
         sourceLanguage = lang
+    }
+
+    // MARK: - Context & Terminology Memory
+
+    private var recentSentences: [String] = []
+    private(set) var glossary: [String] = []
+
+    static func extractProperNames(from text: String) -> [String] {
+        let tagger = NLTagger(tagSchemes: [.nameType])
+        tagger.string = text
+        var found: [String] = []
+        tagger.enumerateTags(
+            in: text.startIndex..<text.endIndex,
+            unit: .word,
+            scheme: .nameType,
+            options: [.omitWhitespace, .omitPunctuation, .joinNames]
+        ) { tag, range in
+            if let tag = tag, tag == .personalName || tag == .placeName || tag == .organizationName {
+                let name = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if name.count >= 2 { found.append(name) }
+            }
+            return true
+        }
+        return found
+    }
+
+    /// Remembers the last few committed sentences and proper names so refinement keeps names/terms consistent.
+    func noteCommittedSentence(_ text: String) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        recentSentences.append(clean)
+        if recentSentences.count > 4 { recentSentences.removeFirst(recentSentences.count - 4) }
+        for name in Self.extractProperNames(from: clean) where !glossary.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+            glossary.append(name)
+            if glossary.count > 24 { glossary.removeFirst() }
+        }
+    }
+
+    func resetConversationMemory() {
+        recentSentences.removeAll()
+        glossary.removeAll()
     }
 
     private let conversationalIdioms: [String: String] = [
@@ -132,6 +174,7 @@ final class TranslationManager {
     ) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
+        noteCommittedSentence(clean)
 
         DispatchQueue.main.async { [weak self] in
             self?.debounceWorkItem?.cancel()
@@ -382,7 +425,16 @@ final class TranslationManager {
         req.timeoutInterval = 3.0
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let ctxBlock = (contextSentence?.isEmpty == false) ? "Câu trước đó: \"\(contextSentence!)\"\n" : ""
+        let history = recentSentences.dropLast().suffix(3)
+        var ctxBlock = ""
+        if !history.isEmpty {
+            ctxBlock += "Ngữ cảnh các câu trước: " + history.map { "\"\($0)\"" }.joined(separator: " / ") + "\n"
+        } else if let c = contextSentence, !c.isEmpty {
+            ctxBlock += "Câu trước đó: \"\(c)\"\n"
+        }
+        if !glossary.isEmpty {
+            ctxBlock += "Tên riêng/thuật ngữ giữ nguyên, dùng nhất quán: " + glossary.suffix(12).joined(separator: ", ") + "\n"
+        }
         let prompt = """
         Dịch câu hội thoại HelloTalk sau sang tiếng Việt tự nhiên (xưng hô mình - bạn, ngắn gọn đúng ngữ cảnh nói).
         \(ctxBlock)Câu gốc (\(sourceLanguage.displayNameVi)): "\(sourceText)"

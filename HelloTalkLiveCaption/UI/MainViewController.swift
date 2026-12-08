@@ -24,6 +24,7 @@ final class MainViewController: UIViewController {
         let accentColor: UIColor
         let speakerTag: String
         var sourceBadge: String = "🇺🇸 EN"
+        var isDraft: Bool = true
     }
 
     private final class TranscriptCardView: UIView {
@@ -121,7 +122,7 @@ final class MainViewController: UIViewController {
                 col.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
                 col.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
             ])
-            updateVietnamese(turn.vietnamese)
+            updateVietnamese(turn.vietnamese, isDraft: turn.isDraft)
         }
 
         required init?(coder: NSCoder) {
@@ -144,11 +145,11 @@ final class MainViewController: UIViewController {
             updateVietnamese(vietnamese)
         }
 
-        func updateVietnamese(_ text: String) {
+        func updateVietnamese(_ text: String, isDraft: Bool = false) {
             guard let viLbl = viLabel else { return }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let isPending = trimmed.isEmpty || trimmed == "..."
-            let display = isPending ? "🇻🇳 Đang dịch..." : "🇻🇳 \(PiPCaptionContentViewController.normalizeWrappableText(trimmed))"
+            let display = isPending ? "🇻🇳 Đang dịch..." : "🇻🇳 \(isDraft ? "✎ " : "")\(PiPCaptionContentViewController.normalizeWrappableText(trimmed))"
             let color = isPending ? HTTheme.textMuted : viColor
             let style = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
             viLbl.attributedText = NSAttributedString(
@@ -1368,6 +1369,7 @@ final class MainViewController: UIViewController {
         scrollToLatestButton.isHidden = true
         rebuildTranscriptCards()
         PiPManager.shared.contentVC.resetDisplay()
+        TranslationManager.shared.resetConversationMemory()
         wordTooltipBar.isHidden = true
     }
 
@@ -1626,6 +1628,7 @@ final class MainViewController: UIViewController {
     func updateTranscriptTurnTranslation(turnId: UUID, vietnamese: String) {
         guard let idx = historyTurns.firstIndex(where: { $0.id == turnId }) else { return }
         historyTurns[idx].vietnamese = vietnamese
+        historyTurns[idx].isDraft = false
         guard let card = cardViewsByTurnId[turnId] else { return }
 
         let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()

@@ -469,6 +469,29 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertFalse(fillSnap.priorBlockRects.isEmpty, "Preset Vừa must fit prior turn without leaving wasted black space")
     }
 
+    func testDraftFinalMarkerAndConversationMemory() {
+        let tm = TranslationManager.shared
+        tm.resetConversationMemory()
+        tm.noteCommittedSentence("Yesterday I met Satya Nadella in Seattle")
+        XCTAssertLessThanOrEqual(tm.glossary.count, 24)
+        tm.resetConversationMemory()
+        XCTAssertTrue(tm.glossary.isEmpty)
+
+        let vc = PiPCaptionContentViewController()
+        let exp = expectation(description: "draft flag")
+        vc.updateActiveCaption(english: "Hello there", vietnamese: "Xin chào", isDraft: true)
+        DispatchQueue.main.async { exp.fulfill() }
+        wait(for: [exp], timeout: 1.0)
+        XCTAssertTrue(vc.activeViIsDraft)
+
+        let exp2 = expectation(description: "final flag")
+        vc.updateCommittedTranslation(english: "Hello there", vietnamese: "Chào bạn")
+        DispatchQueue.main.async { exp2.fulfill() }
+        wait(for: [exp2], timeout: 1.0)
+        XCTAssertFalse(vc.activeViIsDraft)
+        XCTAssertNotNil(vc.renderPixelBuffer())
+    }
+
     func testAutoLanguageDetectionAndIsolation() {
         XCTAssertTrue(SourceLanguage.auto.isAuto)
         XCTAssertEqual(SourceLanguage.auto.translateCode, "auto")
