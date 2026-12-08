@@ -73,18 +73,11 @@ final class QuickReplyGenerator {
                 QuickReply(english: "That sounds like a cool job!", phonetic: "Đát sao-z lai-k ơ cul gióp", vietnamese: "Nghe công việc thú vị thật đấy!")
             ]
         }
-        if containsAny(s, ["hobby", "hobbies", "free time", "music", "movie", "movies", "travel", "food", "sport"]) {
+        if containsAny(s, ["hobby", "hobbies", "free time", "music", "movie", "movies", "travel", "sport"]) {
             return [
                 QuickReply(english: "I really enjoy music and traveling!", phonetic: "Ai ria-li in-gioi miu-dích", vietnamese: "Mình rất thích âm nhạc và du lịch!"),
                 QuickReply(english: "In my free time, I love watching movies.", phonetic: "In mai phri tham, ai lấp mu-vi-z", vietnamese: "Lúc rảnh mình thích xem phim lắm."),
                 QuickReply(english: "Oh nice! What's your favorite one?", phonetic: "Ô nai-s! Quát-s do phây-vơ-rịt?", vietnamese: "Hay quá! Bạn thích cái nào nhất?")
-            ]
-        }
-        if containsAny(s, ["what do you think", "your opinion", "do you agree", "do you think", "thoughts"]) {
-            return [
-                QuickReply(english: "I totally agree with you!", phonetic: "Ai tâu-tơ-li ơ-gri quít du", vietnamese: "Mình hoàn toàn đồng ý với bạn!"),
-                QuickReply(english: "That makes a lot of sense.", phonetic: "Đát mếch-s ơ lót ọp sen-s", vietnamese: "Nghe rất hợp lý đấy."),
-                QuickReply(english: "Honestly, I see it differently.", phonetic: "Ó-nít-stli, ai si ít đíp-phrơnt-li", vietnamese: "Thật lòng thì mình nhìn hơi khác chút.")
             ]
         }
         if containsAny(s, ["english", "practice", "speaking", "accent", "fluent", "improve", "hellotalk"]) {
@@ -124,6 +117,13 @@ final class QuickReplyGenerator {
                 QuickReply(english: "Sounds like a fun plan! Enjoy your time.", phonetic: "Sao-z lai-k ơ phăn pờ-len! In-gioi do tham", vietnamese: "Nghe kế hoạch vui đấy! Chúc bạn chơi vui nhé."),
                 QuickReply(english: "I'm just relaxing at home this weekend.", phonetic: "Am chớt ri-lác-xing ét hôm đít uých-ken", vietnamese: "Cuối tuần này mình chỉ nghỉ ngơi ở nhà thôi."),
                 QuickReply(english: "Hope the weather stays nice for you!", phonetic: "Hốp đơ ue-đơ xờ-tây nai-xờ pho du!", vietnamese: "Hy vọng thời tiết sẽ đẹp cho bạn nhé!")
+            ]
+        }
+        if containsAny(s, ["what do you think", "your opinion", "do you agree", "do you think", "thoughts"]) {
+            return [
+                QuickReply(english: "I totally agree with you!", phonetic: "Ai tâu-tơ-li ơ-gri quít du", vietnamese: "Mình hoàn toàn đồng ý với bạn!"),
+                QuickReply(english: "That makes a lot of sense.", phonetic: "Đát mếch-s ơ lót ọp sen-s", vietnamese: "Nghe rất hợp lý đấy."),
+                QuickReply(english: "Honestly, I see it differently.", phonetic: "Ó-nít-stli, ai si ít đíp-phrơnt-li", vietnamese: "Thật lòng thì mình nhìn hơi khác chút.")
             ]
         }
         if s.hasSuffix("?") {
