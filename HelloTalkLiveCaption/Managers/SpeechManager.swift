@@ -189,6 +189,7 @@ final class SpeechManager: NSObject {
     private(set) var isListening = false
     private(set) var isPaused = false
     private var isSessionInterrupted = false
+    private var suppressRouteReconfigureUntil: Date = .distantPast
     private(set) var isVietnamesePttActive = false
     private var pttStandaloneCapture = false
     private(set) var isEnglishCheckActive = false
@@ -571,6 +572,7 @@ final class SpeechManager: NSObject {
         clearPreRollBuffer()
         latestViPttTranscript = ""
         isVietnamesePttActive = true
+        suppressRouteReconfigureUntil = Date().addingTimeInterval(0.85)
         pttStandaloneCapture = !isListening
         probeTasks.forEach { $0.cancel() }
         probeTasks.removeAll()
@@ -590,12 +592,14 @@ final class SpeechManager: NSObject {
             }
         } else if inputMode == .broadcastInternal {
             stopBroadcastReceivers()
+            stopSilentKeepAlive()
             do {
                 try configureAudioSession(forVietnamesePtt: true)
                 try startAudioEngineCapture()
             } catch {
                 isVietnamesePttActive = false
                 try? configureAudioSession(forVietnamesePtt: false)
+                startSilentKeepAlive()
                 startBroadcastReceivers()
                 beginRecognitionTask(forVietnamese: false)
                 DispatchQueue.main.async { [weak self] in
@@ -647,6 +651,7 @@ final class SpeechManager: NSObject {
         let wasStandalone = pttStandaloneCapture
         pttStandaloneCapture = false
         isVietnamesePttActive = false
+        suppressRouteReconfigureUntil = Date().addingTimeInterval(0.85)
         if wasStandalone && !isListening {
             audioLock.lock()
             taskGeneration &+= 1
@@ -663,6 +668,7 @@ final class SpeechManager: NSObject {
             if inputMode == .broadcastInternal {
                 stopAudioEngineCapture()
                 try? configureAudioSession(forVietnamesePtt: false)
+                startSilentKeepAlive()
                 startBroadcastReceivers()
             } else {
                 try? configureAudioSession(forVietnamesePtt: false)
@@ -922,7 +928,7 @@ final class SpeechManager: NSObject {
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self = self, !self.isPaused else { return }
+            guard let self = self, (!self.isPaused || self.isVietnamesePttActive || self.isEnglishCheckActive) else { return }
             self.appendWithPreRoll(buffer, recordPreRoll: !self.isVietnamesePttActive)
             self.evaluateFloatEnergyTurn(buffer: buffer)
         }
@@ -1687,6 +1693,7 @@ final class SpeechManager: NSObject {
             guard let self = self else { return }
             self.onRouteChanged?(routeDesc)
             guard self.isListening else { return }
+            if Date() < self.suppressRouteReconfigureUntil { return }
 
             if self.inputMode == .broadcastInternal && !self.isVietnamesePttActive {
                 // Passive VoIP coexistence: avoid grabbing AVAudioSession during HelloTalk Bluetooth handshakes
@@ -1717,6 +1724,7 @@ final class SpeechManager: NSObject {
     @objc private func handleEngineConfigurationChange(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.isListening else { return }
+            if Date() < self.suppressRouteReconfigureUntil { return }
             guard self.inputMode != .broadcastInternal || self.isVietnamesePttActive else { return }
             self.reconfigureMicCaptureWithRetry(allowRetry: true)
         }
