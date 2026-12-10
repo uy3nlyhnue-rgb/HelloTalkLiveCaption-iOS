@@ -155,7 +155,8 @@ final class SpeechManager: NSObject {
     private let viRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "vi-VN"))
     private let enPracticeRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
 
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine = AVAudioEngine()
+    private var isAudioTapInstalled = false
     private var activeRequest: SFSpeechAudioBufferRecognitionRequest?
     private var activeTask: SFSpeechRecognitionTask?
     private var taskGeneration: UInt64 = 0
@@ -258,7 +259,7 @@ final class SpeechManager: NSObject {
         nc.addObserver(self, selector: #selector(handleAudioInterruption(_:)), name: AVAudioSession.interruptionNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleRouteChange(_:)), name: AVAudioSession.routeChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(handleSecondaryAudioHint(_:)), name: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil)
-        nc.addObserver(self, selector: #selector(handleEngineConfigurationChange(_:)), name: .AVAudioEngineConfigurationChange, object: audioEngine)
+        nc.addObserver(self, selector: #selector(handleEngineConfigurationChange(_:)), name: .AVAudioEngineConfigurationChange, object: nil)
         registerDarwinBroadcastObservers()
     }
 
@@ -920,18 +921,25 @@ final class SpeechManager: NSObject {
 
     private func startAudioEngineCapture() throws {
         stopAudioEngineCapture()
-        audioEngine.reset()
+        let session = AVAudioSession.sharedInstance()
+        guard session.isInputAvailable else {
+            throw NSError(domain: "SpeechManager", code: 2, userInfo: [NSLocalizedDescriptionKey: "Micro chưa sẵn sàng"])
+        }
+        audioEngine = AVAudioEngine()
         let inputNode = audioEngine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 && format.channelCount > 0 else {
+        let hwFormat = inputNode.inputFormat(forBus: 0)
+        let outFormat = inputNode.outputFormat(forBus: 0)
+        guard hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 &&
+              outFormat.sampleRate > 0 && outFormat.channelCount > 0 else {
             throw NSError(domain: "SpeechManager", code: 2, userInfo: [NSLocalizedDescriptionKey: "Định dạng micro chưa sẵn sàng"])
         }
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
             guard let self = self, (!self.isPaused || self.isVietnamesePttActive || self.isEnglishCheckActive) else { return }
             self.appendWithPreRoll(buffer, recordPreRoll: !self.isVietnamesePttActive)
             self.evaluateFloatEnergyTurn(buffer: buffer)
         }
+        isAudioTapInstalled = true
         audioEngine.prepare()
         try audioEngine.start()
     }
@@ -940,7 +948,10 @@ final class SpeechManager: NSObject {
         if audioEngine.isRunning {
             audioEngine.stop()
         }
-        audioEngine.inputNode.removeTap(onBus: 0)
+        if isAudioTapInstalled {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            isAudioTapInstalled = false
+        }
     }
 
     // MARK: - Multi-Transport ReplayKit Broadcast Receiver (App Group -> TCP -> UDP)
@@ -1724,6 +1735,7 @@ final class SpeechManager: NSObject {
     @objc private func handleEngineConfigurationChange(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.isListening else { return }
+            if let sender = notification.object as? AVAudioEngine, sender !== self.audioEngine { return }
             if Date() < self.suppressRouteReconfigureUntil { return }
             guard self.inputMode != .broadcastInternal || self.isVietnamesePttActive else { return }
             self.reconfigureMicCaptureWithRetry(allowRetry: true)
