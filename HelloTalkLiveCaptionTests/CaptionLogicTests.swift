@@ -632,4 +632,52 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertFalse(vc.isQuickReplyVisibleOnPiP)
         XCTAssertNotNil(vc.renderPixelBuffer())
     }
+
+    func testFastAutoEscapeGroqParserAndDynamicBadges() {
+        // 1. Suspicious low-confidence primary English hallucination triggers rapid parallel probing
+        let lowConfEn = AutoLanguageDetector.RecognitionCandidate(
+            language: .english,
+            text: "oh hi you",
+            averageConfidence: 0.38,
+            isFinal: false
+        )
+        XCTAssertTrue(AutoLanguageDetector.isSuspiciousPrimary(lowConfEn))
+
+        let detector = AutoLanguageDetector(
+            pool: [.english, .chinese, .japanese, .korean],
+            initialLanguage: .english,
+            cooldownSeconds: 1.0
+        )
+        let jaWinner = AutoLanguageDetector.RecognitionCandidate(
+            language: .japanese,
+            text: "おはようございます",
+            averageConfidence: 0.91,
+            isFinal: true
+        )
+        let decision = detector.evaluate(candidates: [lowConfEn, jaWinner], now: Date(timeIntervalSince1970: 2000))
+        if case .switchTo(let lang, _, let text) = decision {
+            XCTAssertEqual(lang, .japanese)
+            XCTAssertEqual(text, "おはようございます")
+        } else {
+            XCTFail("Expected immediate escape from low-confidence English to Japanese, got \(decision)")
+        }
+
+        // 2. Groq Whisper verbose_json parser & full language name mapping
+        XCTAssertEqual(SourceLanguage.fromCode("japanese"), .japanese)
+        XCTAssertEqual(SourceLanguage.fromCode("korean"), .korean)
+        let groqJson = """
+        {"task":"transcribe","language":"russian","duration":2.1,"text":"Привет, как дела?"}
+        """.data(using: .utf8)!
+        let parsedGroq = TranslationManager.parseGroqVerboseJson(groqJson)
+        XCTAssertEqual(parsedGroq?.languageCode, "russian")
+        XCTAssertEqual(parsedGroq?.text, "Привет, как дела?")
+        XCTAssertEqual(AutoLanguageDetector.dynamicBadge(forRawCode: "russian"), "🇷🇺 RU")
+        XCTAssertEqual(AutoLanguageDetector.dynamicBadge(forRawCode: "indonesian"), "🇮🇩 ID")
+
+        // 3. Gemini dynamic audio parser handles extra languages beyond core 8
+        let gemExtra = TranslationManager.parseGeminiAudioDynamicResult("{\"lang\":\"it\",\"text\":\"Ciao come stai?\",\"vi\":\"Chào bạn, bạn khỏe không?\"}")
+        XCTAssertNil(gemExtra?.language)
+        XCTAssertEqual(gemExtra?.rawCode, "it")
+        XCTAssertEqual(AutoLanguageDetector.dynamicBadge(forRawCode: gemExtra?.rawCode ?? ""), "🇮🇹 IT")
+    }
 }

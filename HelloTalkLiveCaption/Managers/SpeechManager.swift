@@ -132,14 +132,14 @@ enum SourceLanguage: Int, CaseIterable {
     static func fromCode(_ raw: String) -> SourceLanguage? {
         let low = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !low.isEmpty else { return nil }
-        if low.hasPrefix("en") { return .english }
-        if low.hasPrefix("zh") || low.hasPrefix("cmn") { return .chinese }
-        if low.hasPrefix("ja") || low.hasPrefix("jp") { return .japanese }
-        if low.hasPrefix("ko") { return .korean }
-        if low.hasPrefix("fr") { return .french }
-        if low.hasPrefix("de") { return .german }
-        if low.hasPrefix("es") { return .spanish }
-        if low.hasPrefix("th") { return .thai }
+        if low.hasPrefix("en") || low == "english" { return .english }
+        if low.hasPrefix("zh") || low.hasPrefix("cmn") || low == "chinese" || low == "mandarin" { return .chinese }
+        if low.hasPrefix("ja") || low.hasPrefix("jp") || low == "japanese" { return .japanese }
+        if low.hasPrefix("ko") || low == "korean" { return .korean }
+        if low.hasPrefix("fr") || low == "french" { return .french }
+        if low.hasPrefix("de") || low == "german" { return .german }
+        if low.hasPrefix("es") || low == "spanish" { return .spanish }
+        if low.hasPrefix("th") || low == "thai" { return .thai }
         return nil
     }
 }
@@ -168,10 +168,11 @@ final class SpeechManager: NSObject {
     private(set) var inputMode: AudioInputMode = .speakerA2DP
     private(set) var sourceLanguage: SourceLanguage = .auto
     private(set) var detectedLanguage: SourceLanguage = .english
+    private(set) var extraDetectedBadge: String?
     private(set) var autoDetectPool: [SourceLanguage] = SourceLanguage.defaultAutoPool
     private let autoDetector = AutoLanguageDetector()
     private var latestPrimaryCandidate: AutoLanguageDetector.RecognitionCandidate?
-    private var probeTask: SFSpeechRecognitionTask?
+    private var probeTasks: [SFSpeechRecognitionTask] = []
     private var isProbeRunning = false
     private var lastProbeCycleDate = Date.distantPast
     private var probeCursor = 0
@@ -181,7 +182,8 @@ final class SpeechManager: NSObject {
     private var utteranceFloat16kSamples: [Float] = []
     var effectiveSourceLanguage: SourceLanguage { sourceLanguage.isAuto ? detectedLanguage : sourceLanguage }
     var currentAutoBadge: String {
-        sourceLanguage.isAuto ? "🌐→\(detectedLanguage.shortBadge)" : sourceLanguage.shortBadge
+        guard sourceLanguage.isAuto else { return sourceLanguage.shortBadge }
+        return "🌐→\(extraDetectedBadge ?? detectedLanguage.shortBadge)"
     }
     private(set) var isListening = false
     private(set) var isPaused = false
@@ -311,6 +313,7 @@ final class SpeechManager: NSObject {
     func setSourceLanguage(_ lang: SourceLanguage) {
         let changed = (sourceLanguage != lang)
         sourceLanguage = lang
+        extraDetectedBadge = nil
         if !lang.isAuto {
             detectedLanguage = lang
             autoDetector.forceLock(lang)
@@ -342,6 +345,7 @@ final class SpeechManager: NSObject {
 
     func applyExternalDetectedLanguage(_ lang: SourceLanguage, confidence: Double, phraseWordCount: Int) {
         guard sourceLanguage.isAuto, !lang.isAuto else { return }
+        extraDetectedBadge = nil
         if !autoDetectPool.contains(lang) {
             autoDetectPool.append(lang)
             autoDetector.updatePool(autoDetectPool)
@@ -353,6 +357,12 @@ final class SpeechManager: NSObject {
         ) {
             commitAutoLanguageSwitch(to: winner, promotedText: nil)
         }
+    }
+
+    func applyExternalDynamicBadge(_ badge: String) {
+        guard sourceLanguage.isAuto, !badge.isEmpty else { return }
+        extraDetectedBadge = badge
+        onDetectedLanguageChanged?(detectedLanguage)
     }
 
     func consumeUtteranceWavForAutoID() -> Data? {
@@ -467,8 +477,8 @@ final class SpeechManager: NSObject {
         activeTask = nil
         activeRequest?.endAudio()
         activeRequest = nil
-        probeTask?.cancel()
-        probeTask = nil
+        probeTasks.forEach { $0.cancel() }
+        probeTasks.removeAll()
         isProbeRunning = false
         latestPrimaryCandidate = nil
         nativeConverter = nil
@@ -543,8 +553,8 @@ final class SpeechManager: NSObject {
         clearPreRollBuffer()
         latestViPttTranscript = ""
         isVietnamesePttActive = true
-        probeTask?.cancel()
-        probeTask = nil
+        probeTasks.forEach { $0.cancel() }
+        probeTasks.removeAll()
         isProbeRunning = false
         if inputMode == .broadcastInternal {
             stopBroadcastReceivers()
@@ -1181,7 +1191,7 @@ final class SpeechManager: NSObject {
     private func startWatchdogTimer() {
         stopWatchdogTimer()
         let timer = DispatchSource.makeTimerSource(queue: watchdogQueue)
-        timer.schedule(deadline: .now() + 3.0, repeating: 3.0)
+        timer.schedule(deadline: .now() + 1.2, repeating: 1.2)
         timer.setEventHandler { [weak self] in
             guard let self = self, self.isListening, !self.isPaused, !self.isVietnamesePttActive else { return }
             let now = Date()
@@ -1263,10 +1273,12 @@ final class SpeechManager: NSObject {
 
     private func maybeTriggerAutoLanguageProbe(now: Date) {
         audioLock.lock()
+        let suspicious = AutoLanguageDetector.isSuspiciousPrimary(latestPrimaryCandidate)
+        let minInterval: TimeInterval = suspicious ? 0.70 : 1.35
         guard !isProbeRunning,
-              now.timeIntervalSince(lastProbeCycleDate) >= 2.7,
+              now.timeIntervalSince(lastProbeCycleDate) >= minInterval,
               let fmt = probeFormat,
-              probeFrameCount >= Int(fmt.sampleRate * 0.85),
+              probeFrameCount >= Int(fmt.sampleRate * 0.75),
               !probeBuffers.isEmpty else {
             audioLock.unlock()
             return
@@ -1276,8 +1288,12 @@ final class SpeechManager: NSObject {
             audioLock.unlock()
             return
         }
-        let probeLang = challengers[probeCursor % challengers.count]
-        probeCursor += 1
+        var batch: [SourceLanguage] = []
+        let pickCount = min(2, challengers.count)
+        for offset in 0..<pickCount {
+            batch.append(challengers[(probeCursor + offset) % challengers.count])
+        }
+        probeCursor = (probeCursor + pickCount) % challengers.count
         let snapshotBuffers = probeBuffers
         let primarySnapshot = latestPrimaryCandidate
         isProbeRunning = true
@@ -1285,76 +1301,100 @@ final class SpeechManager: NSObject {
         audioLock.unlock()
 
         DispatchQueue.main.async { [weak self] in
-            self?.runOneShotProbe(language: probeLang, buffers: snapshotBuffers, primaryCandidate: primarySnapshot)
+            self?.runParallelProbes(languages: batch, buffers: snapshotBuffers, primaryCandidate: primarySnapshot)
         }
     }
 
-    private func runOneShotProbe(
-        language: SourceLanguage,
+    private func runParallelProbes(
+        languages: [SourceLanguage],
         buffers: [AVAudioPCMBuffer],
         primaryCandidate: AutoLanguageDetector.RecognitionCandidate?
     ) {
-        guard isListening, sourceLanguage.isAuto, !isPaused, !isVietnamesePttActive,
-              let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language.speechLocaleId)),
-              recognizer.isAvailable else {
+        guard isListening, sourceLanguage.isAuto, !isPaused, !isVietnamesePttActive, !languages.isEmpty else {
             audioLock.lock()
             isProbeRunning = false
             audioLock.unlock()
             return
         }
 
-        let req = SFSpeechAudioBufferRecognitionRequest()
-        req.shouldReportPartialResults = false
-        req.requiresOnDeviceRecognition = false
-        req.taskHint = .dictation
-        for buf in buffers {
-            req.append(buf)
-        }
-        req.endAudio()
+        let group = DispatchGroup()
+        let collectLock = NSLock()
+        var collected: [AutoLanguageDetector.RecognitionCandidate] = []
+        var spawnedTasks: [SFSpeechRecognitionTask] = []
 
-        var finished = false
-        var localTask: SFSpeechRecognitionTask?
-        let finishProbe: (AutoLanguageDetector.RecognitionCandidate?) -> Void = { [weak self] probeCand in
-            guard let self = self, !finished else { return }
-            finished = true
-            self.audioLock.lock()
-            self.isProbeRunning = false
-            self.probeTask = nil
-            self.audioLock.unlock()
+        for lang in languages {
+            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: lang.speechLocaleId)),
+                  recognizer.isAvailable else { continue }
 
-            guard self.isListening, self.sourceLanguage.isAuto, !self.isVietnamesePttActive, let cand = probeCand else { return }
-            var pool: [AutoLanguageDetector.RecognitionCandidate] = [cand]
-            if let prim = primaryCandidate { pool.append(prim) }
-            if case .switchTo(let winner, _, let promotedText) = self.autoDetector.evaluate(candidates: pool),
-               winner == language {
-                self.commitAutoLanguageSwitch(to: winner, promotedText: promotedText)
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = false
+            req.requiresOnDeviceRecognition = false
+            req.taskHint = .dictation
+            for buf in buffers {
+                req.append(buf)
+            }
+            req.endAudio()
+
+            group.enter()
+            var done = false
+            var taskRef: SFSpeechRecognitionTask?
+            let finishOne: (AutoLanguageDetector.RecognitionCandidate?) -> Void = { cand in
+                collectLock.lock()
+                if done {
+                    collectLock.unlock()
+                    return
+                }
+                done = true
+                if let c = cand { collected.append(c) }
+                collectLock.unlock()
+                group.leave()
+            }
+
+            taskRef = recognizer.recognitionTask(with: req) { result, error in
+                if let res = result, res.isFinal {
+                    let text = res.bestTranscription.formattedString
+                    let avg = Self.averageConfidence(of: res.bestTranscription)
+                    finishOne(AutoLanguageDetector.RecognitionCandidate(language: lang, text: text, averageConfidence: avg, isFinal: true))
+                } else if error != nil {
+                    finishOne(nil)
+                }
+            }
+            if let t = taskRef {
+                spawnedTasks.append(t)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                taskRef?.cancel()
+                finishOne(nil)
             }
         }
 
-        localTask = recognizer.recognitionTask(with: req) { result, error in
-            if let res = result, res.isFinal {
-                let text = res.bestTranscription.formattedString
-                let avg = Self.averageConfidence(of: res.bestTranscription)
-                finishProbe(AutoLanguageDetector.RecognitionCandidate(language: language, text: text, averageConfidence: avg, isFinal: true))
-            } else if error != nil {
-                finishProbe(nil)
-            }
-        }
         audioLock.lock()
-        probeTask = localTask
+        probeTasks = spawnedTasks
         audioLock.unlock()
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
-            if !finished {
-                localTask?.cancel()
-                finishProbe(nil)
+        group.notify(queue: .main) { [weak self] in
+            guard let self = self else { return }
+            self.audioLock.lock()
+            self.isProbeRunning = false
+            self.probeTasks.removeAll()
+            self.audioLock.unlock()
+
+            guard self.isListening, self.sourceLanguage.isAuto, !self.isVietnamesePttActive, !collected.isEmpty else {
+                return
+            }
+            var pool = collected
+            if let prim = primaryCandidate { pool.append(prim) }
+            if case .switchTo(let winner, _, let promotedText) = self.autoDetector.evaluate(candidates: pool),
+               winner != self.detectedLanguage {
+                self.commitAutoLanguageSwitch(to: winner, promotedText: promotedText)
             }
         }
     }
 
     private func commitAutoLanguageSwitch(to winner: SourceLanguage, promotedText: String?) {
         guard sourceLanguage.isAuto, !winner.isAuto else { return }
-        guard detectedLanguage != winner else { return }
+        guard detectedLanguage != winner || extraDetectedBadge != nil else { return }
+        extraDetectedBadge = nil
         detectedLanguage = winner
         autoDetector.forceLock(winner)
         sourceRecognizer = SFSpeechRecognizer(locale: Locale(identifier: winner.speechLocaleId))

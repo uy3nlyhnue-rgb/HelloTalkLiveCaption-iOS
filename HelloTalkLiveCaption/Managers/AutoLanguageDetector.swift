@@ -180,9 +180,12 @@ final class AutoLanguageDetector {
         // Length sanity (longer coherent transcripts carry stronger signal)
         score += min(0.18, Double(words) * 0.04)
 
-        // Acoustic confidence (when available)
+        // Acoustic confidence (when available): penalize low-confidence cross-language hallucinations
         if candidate.averageConfidence > 0 {
-            score += (candidate.averageConfidence - 0.50) * 0.45
+            score += (candidate.averageConfidence - 0.50) * 0.55
+            if candidate.averageConfidence < 0.58 {
+                score -= 0.18
+            }
         }
         if candidate.isFinal {
             score += 0.05
@@ -210,6 +213,46 @@ final class AutoLanguageDetector {
         }
 
         return min(max(score, 0.0), 1.4)
+    }
+
+    static func isSuspiciousPrimary(_ candidate: RecognitionCandidate?) -> Bool {
+        guard let c = candidate else { return false }
+        if c.averageConfidence > 0 && c.averageConfidence < 0.62 {
+            return true
+        }
+        let words = c.text.split(whereSeparator: { $0.isWhitespace })
+        if words.count >= 2 && words.allSatisfy({ $0.count <= 2 }) {
+            return true
+        }
+        return false
+    }
+
+    static func dynamicBadge(forRawCode raw: String) -> String {
+        let low = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let known = SourceLanguage.fromCode(low) {
+            return known.shortBadge
+        }
+        let map: [(prefixes: [String], badge: String)] = [
+            (["ru", "russian"], "🇷🇺 RU"),
+            (["id", "indonesian"], "🇮🇩 ID"),
+            (["it", "italian"], "🇮🇹 IT"),
+            (["pt", "portuguese"], "🇵🇹 PT"),
+            (["ar", "arabic"], "🇸🇦 AR"),
+            (["hi", "hindi"], "🇮🇳 HI"),
+            (["vi", "vietnamese"], "🇻🇳 VI"),
+            (["ms", "malay"], "🇲🇾 MS"),
+            (["nl", "dutch"], "🇳🇱 NL"),
+            (["pl", "polish"], "🇵🇱 PL"),
+            (["tr", "turkish"], "🇹🇷 TR"),
+            (["uk", "ukrainian"], "🇺🇦 UK"),
+            (["sv", "swedish"], "🇸🇪 SV"),
+            (["fil", "tl", "tagalog"], "🇵🇭 TL")
+        ]
+        for entry in map where entry.prefixes.contains(where: { low == $0 || low.hasPrefix($0 + "-") || low.hasPrefix($0 + "_") }) {
+            return entry.badge
+        }
+        let short = String(low.prefix(2)).uppercased()
+        return short.isEmpty ? "🌐 AUTO" : "🌐 \(short)"
     }
 
     /// Evaluates simultaneous / buffered primary + probe candidates and enforces anti-flicker lock.

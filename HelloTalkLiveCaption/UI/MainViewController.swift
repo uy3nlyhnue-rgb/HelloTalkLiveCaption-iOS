@@ -929,7 +929,11 @@ final class MainViewController: UIViewController {
         PiPManager.shared.contentVC.setQuickReplyVisible(isShowPipQuickReply)
 
         let savedLang: SourceLanguage
-        if let raw = ud.object(forKey: "source_lang") as? Int, let parsed = SourceLanguage(rawValue: raw) {
+        if !ud.bool(forKey: "did_migrate_auto_v1223") {
+            ud.set(true, forKey: "did_migrate_auto_v1223")
+            ud.set(SourceLanguage.auto.rawValue, forKey: "source_lang")
+            savedLang = .auto
+        } else if let raw = ud.object(forKey: "source_lang") as? Int, let parsed = SourceLanguage(rawValue: raw) {
             savedLang = parsed
         } else {
             savedLang = .auto
@@ -1710,26 +1714,31 @@ final class MainViewController: UIViewController {
             )
         }
 
-        // Tier-2 Multimodal Audio Auto-ID: if Gemini API Key is present in Auto mode,
-        // verify spoken language directly from captured audio and upgrade text/translation if needed.
+        // Tier-2 Audio Auto-ID: uses ultra-fast Groq Whisper (99+ languages) or Gemini Flash Audio when key is configured.
+        let groqKey = UserDefaults.standard.string(forKey: "groq_api_key")
+        let hasTier2Key = ((groqKey?.trimmingCharacters(in: .whitespacesAndNewlines).count ?? 0) > 15) ||
+                          ((geminiKey?.trimmingCharacters(in: .whitespacesAndNewlines).count ?? 0) > 15)
         if SpeechManager.shared.sourceLanguage.isAuto,
-           let wav = SpeechManager.shared.consumeUtteranceWavForAutoID(),
-           let key = geminiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
-           key.count > 15 {
-            TranslationManager.shared.recognizeAndTranslateWithGeminiAudio(
+           hasTier2Key,
+           let wav = SpeechManager.shared.consumeUtteranceWavForAutoID() {
+            TranslationManager.shared.recognizeAndTranslateAudioTier2(
                 wavData: wav,
                 poolLanguages: SpeechManager.shared.autoDetectPool,
-                apiKey: key
+                groqApiKey: groqKey,
+                geminiApiKey: geminiKey
             ) { [weak self] result in
                 guard let self = self, let res = result else { return }
                 let wc = AutoLanguageDetector.wordCount(of: res.transcript)
-                SpeechManager.shared.applyExternalDetectedLanguage(res.language, confidence: 0.96, phraseWordCount: wc)
-                let newBadge = res.language.shortBadge
+                if let knownLang = res.language {
+                    SpeechManager.shared.applyExternalDetectedLanguage(knownLang, confidence: 0.96, phraseWordCount: wc)
+                } else {
+                    SpeechManager.shared.applyExternalDynamicBadge(res.badge)
+                }
                 self.updateTranscriptTurnSourceAndTranslation(
                     turnId: turnId,
                     sourceText: res.transcript,
                     vietnamese: res.vietnamese,
-                    sourceBadge: newBadge
+                    sourceBadge: res.badge
                 )
                 PiPManager.shared.contentVC.updateCommittedSentenceAndTranslation(
                     oldOriginal: finalEn,
@@ -2055,14 +2064,26 @@ final class MainViewController: UIViewController {
     }
 
     @objc private func onApiKeyTapped() {
-        let alert = UIAlertController(title: "Gemini API Key (Tùy chọn)", message: "Dán API Key miễn phí để nâng cấp gợi ý AI sâu hơn.", preferredStyle: .alert)
+        let alert = UIAlertController(
+            title: "API Key AI (Tùy chọn miễn phí)",
+            message: "Ô 1: Gemini Key (tinh chỉnh ngữ cảnh + nghe audio).\nÔ 2: Groq Key (Whisper siêu nhanh ~0.4s tự nhận 99+ thứ tiếng).",
+            preferredStyle: .alert
+        )
         alert.addTextField { tf in
-            tf.placeholder = "AIza..."
+            tf.placeholder = "Gemini Key (AIza...)"
             tf.text = UserDefaults.standard.string(forKey: "gemini_api_key")
         }
+        alert.addTextField { tf in
+            tf.placeholder = "Groq Whisper Key (gsk_...)"
+            tf.text = UserDefaults.standard.string(forKey: "groq_api_key")
+        }
         alert.addAction(UIAlertAction(title: "Lưu", style: .default) { _ in
-            let key = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            UserDefaults.standard.set(key, forKey: "gemini_api_key")
+            let gemini = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let groq = (alert.textFields?.count ?? 0) > 1
+                ? (alert.textFields?[1].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+                : ""
+            UserDefaults.standard.set(gemini, forKey: "gemini_api_key")
+            UserDefaults.standard.set(groq, forKey: "groq_api_key")
         })
         alert.addAction(UIAlertAction(title: "Hủy", style: .cancel))
         present(alert, animated: true)

@@ -461,7 +461,20 @@ final class TranslationManager {
         }.resume()
     }
 
+    struct AudioAutoRecognitionResult: Equatable {
+        let language: SourceLanguage?
+        let rawLanguageCode: String
+        let badge: String
+        let transcript: String
+        let vietnamese: String
+    }
+
     static func parseGeminiAudioAutoResult(_ rawText: String) -> (language: SourceLanguage, transcript: String, vietnamese: String)? {
+        guard let dyn = parseGeminiAudioDynamicResult(rawText), let known = dyn.language else { return nil }
+        return (known, dyn.transcript, dyn.vietnamese)
+    }
+
+    static func parseGeminiAudioDynamicResult(_ rawText: String) -> (language: SourceLanguage?, rawCode: String, transcript: String, vietnamese: String)? {
         let cleaned = rawText
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "```json", with: "")
@@ -471,31 +484,132 @@ final class TranslationManager {
         if let data = cleaned.data(using: .utf8),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let langCode = dict["lang"] as? String,
-           let lang = SourceLanguage.fromCode(langCode),
            let transcript = (dict["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
            let vi = (dict["vi"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !langCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            !transcript.isEmpty, !vi.isEmpty {
-            return (lang, transcript, vi)
+            let code = langCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return (SourceLanguage.fromCode(code), code, transcript, vi)
         }
 
         let parts = cleaned.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map {
             String($0).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if parts.count == 3,
-           let lang = SourceLanguage.fromCode(parts[0]),
-           !parts[1].isEmpty, !parts[2].isEmpty {
-            return (lang, parts[1], parts[2])
+        if parts.count == 3, !parts[0].isEmpty, !parts[1].isEmpty, !parts[2].isEmpty {
+            let code = parts[0].lowercased()
+            return (SourceLanguage.fromCode(code), code, parts[1], parts[2])
         }
         return nil
     }
 
-    /// Tier-2 Multimodal Audio Auto-ID: sends voiced PCM16 WAV to Gemini 2.0 Flash (only when user provides API Key)
-    /// to identify any spoken language across EN/ZH/JA/KO/FR/DE/ES/TH, transcribe accurately, and translate to Vietnamese.
+    static func parseGroqVerboseJson(_ data: Data) -> (languageCode: String, text: String)? {
+        guard let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let text = (dict["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else {
+            return nil
+        }
+        let langRaw = (dict["language"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "auto"
+        return (langRaw.isEmpty ? "auto" : langRaw, text)
+    }
+
+    /// Unified Tier-2 Audio Auto-ID: prefers ultra-fast Groq Whisper (`whisper-large-v3-turbo`, ~0.4s, 99+ languages)
+    /// when `groqApiKey` is configured, falling back to Gemini 2.0 Flash Audio when `geminiApiKey` is set.
+    func recognizeAndTranslateAudioTier2(
+        wavData: Data,
+        poolLanguages: [SourceLanguage],
+        groqApiKey: String?,
+        geminiApiKey: String?,
+        completion: @escaping (AudioAutoRecognitionResult?) -> Void
+    ) {
+        let gq = (groqApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if gq.count > 15 {
+            recognizeAndTranslateWithGroqWhisper(wavData: wavData, apiKey: gq, completion: completion)
+            return
+        }
+        let gm = (geminiApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if gm.count > 15 {
+            recognizeAndTranslateWithGeminiAudioDynamic(wavData: wavData, poolLanguages: poolLanguages, apiKey: gm, completion: completion)
+        }
+    }
+
+    func recognizeAndTranslateWithGroqWhisper(
+        wavData: Data,
+        apiKey: String,
+        completion: @escaping (AudioAutoRecognitionResult?) -> Void
+    ) {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard key.count > 15, wavData.count > 1000,
+              let url = URL(string: "https://api.groq.com/openai/v1/audio/transcriptions") else {
+            return
+        }
+
+        let boundary = "HTLiveBoundary-\(UUID().uuidString)"
+        var body = Data()
+        let appendField: (String, String) -> Void = { name, value in
+            body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".data(using: .utf8)!)
+        }
+        body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
+        body.append(wavData)
+        body.append("\r\n".data(using: .utf8)!)
+        appendField("model", "whisper-large-v3-turbo")
+        appendField("response_format", "verbose_json")
+        appendField("temperature", "0")
+        body.append("--\(boundary)--\r\n".data(using: .utf8)!)
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4.5
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.httpBody = body
+
+        session.dataTask(with: req) { [weak self] data, response, err in
+            guard let self = self,
+                  let data = data, err == nil,
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let parsed = Self.parseGroqVerboseJson(data) else {
+                return
+            }
+            let mapped = SourceLanguage.fromCode(parsed.languageCode)
+            let sl = mapped?.translateCode ?? "auto"
+            let badge = AutoLanguageDetector.dynamicBadge(forRawCode: parsed.languageCode)
+            self.queryGoogleNMTFull(text: parsed.text, from: sl, to: "vi", cacheKey: nil, romCacheKey: nil, attempt: 0) { [weak self] rawVi, _, googleCode in
+                let finalCode = mapped?.translateCode ?? googleCode ?? parsed.languageCode
+                let finalLang = mapped ?? googleCode.flatMap { SourceLanguage.fromCode($0) }
+                let finalBadge = finalLang?.shortBadge ?? AutoLanguageDetector.dynamicBadge(forRawCode: finalCode)
+                let polished = self?.polishNaturalVietnamese(rawVi) ?? rawVi
+                DispatchQueue.main.async {
+                    completion(AudioAutoRecognitionResult(
+                        language: finalLang,
+                        rawLanguageCode: finalCode,
+                        badge: finalBadge,
+                        transcript: parsed.text,
+                        vietnamese: polished
+                    ))
+                }
+            }
+        }.resume()
+    }
+
     func recognizeAndTranslateWithGeminiAudio(
         wavData: Data,
         poolLanguages: [SourceLanguage],
         apiKey: String,
         completion: @escaping ((language: SourceLanguage, transcript: String, vietnamese: String)?) -> Void
+    ) {
+        recognizeAndTranslateWithGeminiAudioDynamic(wavData: wavData, poolLanguages: poolLanguages, apiKey: apiKey) { res in
+            guard let res = res, let lang = res.language else { return }
+            completion((lang, res.transcript, res.vietnamese))
+        }
+    }
+
+    /// Tier-2 Multimodal Audio Auto-ID: sends voiced PCM16 WAV to Gemini 2.0 Flash
+    /// to identify any spoken language (core 8 + any extra ISO code), transcribe, and translate to Vietnamese.
+    func recognizeAndTranslateWithGeminiAudioDynamic(
+        wavData: Data,
+        poolLanguages: [SourceLanguage],
+        apiKey: String,
+        completion: @escaping (AudioAutoRecognitionResult?) -> Void
     ) {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard key.count > 15, wavData.count > 1000,
@@ -506,7 +620,7 @@ final class TranslationManager {
         let codes = poolLanguages.filter { !$0.isAuto }.map { $0.translateCode }.joined(separator: ", ")
         let prompt = """
         Listen to this short audio clip from any live app (video, call, podcast, or conversation).
-        1. Identify the primary spoken language code (prefer one of: \(codes); if silent/noise reply EMPTY).
+        1. Identify the spoken ISO-639-1 language code (common: \(codes), or any other language like ru, id, it, pt, ar, hi; if silent/noise reply EMPTY).
         2. Transcribe accurately in the original script.
         3. Translate naturally into clear, idiomatic Vietnamese matching the speaker's tone.
         Return ONLY valid JSON: {"lang":"<code>","text":"<transcript>","vi":"<vietnamese>"}
@@ -539,12 +653,19 @@ final class TranslationManager {
                 return
             }
             guard !rawText.uppercased().contains("EMPTY"),
-                  let parsed = Self.parseGeminiAudioAutoResult(rawText) else {
+                  let parsed = Self.parseGeminiAudioDynamicResult(rawText) else {
                 return
             }
             let polishedVi = self?.polishNaturalVietnamese(parsed.vietnamese) ?? parsed.vietnamese
+            let badge = parsed.language?.shortBadge ?? AutoLanguageDetector.dynamicBadge(forRawCode: parsed.rawCode)
             DispatchQueue.main.async {
-                completion((parsed.language, parsed.transcript, polishedVi))
+                completion(AudioAutoRecognitionResult(
+                    language: parsed.language,
+                    rawLanguageCode: parsed.rawCode,
+                    badge: badge,
+                    transcript: parsed.transcript,
+                    vietnamese: polishedVi
+                ))
             }
         }.resume()
     }
