@@ -108,6 +108,7 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var lookupWordText = ""
     private(set) var lookupPhoneticText = ""
     private(set) var lookupMeaningText = ""
+    private(set) var detectedNoticeText = ""
 
     private(set) var displayMode: CaptionDisplayMode = .bilingual
     var isTranslateVisible: Bool { displayMode != .originalOnly }
@@ -119,6 +120,7 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var currentFontSizePt: CGFloat = 17
     private var pttBannerAutoHideWorkItem: DispatchWorkItem?
     private var lookupBannerAutoHideWorkItem: DispatchWorkItem?
+    private var detectedNoticeWorkItem: DispatchWorkItem?
     private var drawnOriginalTargets: [DrawnTextHitTarget] = []
     private var activeEnRatchetH: CGFloat = 0
     private var activeViRatchetH: CGFloat = 0
@@ -423,6 +425,22 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
+    func showLanguageDetectedBanner(badge: String, nameVi: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.detectedNoticeWorkItem?.cancel()
+            self.detectedNoticeText = "🌐 Đã nhận dạng: \(badge) (\(nameVi)) → Đang dịch Tiếng Việt..."
+            let hideItem = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                self.detectedNoticeText = ""
+                self.onStateUpdated?()
+            }
+            self.detectedNoticeWorkItem = hideItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: hideItem)
+            self.onStateUpdated?()
+        }
+    }
+
     func updateWordLookupState(word: String?, phonetic: String?, meaning: String?) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -540,6 +558,9 @@ final class PiPCaptionContentViewController: UIViewController {
             self.lookupWordText = ""
             self.lookupPhoneticText = ""
             self.lookupMeaningText = ""
+            self.detectedNoticeWorkItem?.cancel()
+            self.detectedNoticeWorkItem = nil
+            self.detectedNoticeText = ""
             self.activeEnRatchetH = 0
             self.activeViRatchetH = 0
             self.onStateUpdated?()
@@ -737,6 +758,29 @@ final class PiPCaptionContentViewController: UIViewController {
                 subAttr: subAttr, subH: subH, subTruncated: subTruncated,
                 bgColor: bg, borderColor: border,
                 bannerH: bannerH, innerW: innerW, bannerPadX: bannerPadX, bannerPadY: bannerPadY, interGap: interGap
+            )
+        }
+
+        if !detectedNoticeText.isEmpty {
+            let titleAttr = NSAttributedString(
+                string: Self.normalizeWrappableText(detectedNoticeText),
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 11.5, weight: .bold),
+                    .foregroundColor: UIColor.white,
+                    .paragraphStyle: bannerStyle
+                ]
+            )
+            let maxH: CGFloat = logicalHeight <= 130 ? 22 : 34
+            let natH = ceil(titleAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+            let titleH = min(maxH, natH)
+            let bannerH = bannerPadY + titleH + bannerPadY
+            let bg = UIColor(red: 5/255, green: 150/255, blue: 105/255, alpha: 0.94)
+            let border = UIColor(red: 110/255, green: 231/255, blue: 183/255, alpha: 0.75)
+            return TopBannerContent(
+                titleAttr: titleAttr, titleH: titleH, titleTruncated: natH > maxH,
+                subAttr: nil, subH: 0, subTruncated: false,
+                bgColor: bg, borderColor: border,
+                bannerH: bannerH, innerW: innerW, bannerPadX: bannerPadX, bannerPadY: bannerPadY, interGap: 0
             )
         }
 
@@ -1104,18 +1148,42 @@ final class PiPCaptionContentViewController: UIViewController {
             ]
         ).draw(in: CGRect(x: ccRect.minX, y: ccRect.minY + 1, width: ccRect.width, height: 12))
 
-        let statusText = Self.normalizeWrappableText("\(sourceBadgeText)\(confidencePct.map { " \($0)%" } ?? "")⇄🇻🇳 • \(displayMode.title) • \(routeBadgeText)")
+        // Highlighted Language Pill right beside CC badge so detected language is visible at a glance
+        let pillText = Self.normalizeWrappableText("\(sourceBadgeText)\(confidencePct.map { " \($0)%" } ?? "") ⇄ 🇻🇳")
+        let pillFont = UIFont.systemFont(ofSize: 10.0, weight: .bold)
+        let pillTextSize = (pillText as NSString).size(withAttributes: [.font: pillFont])
+        let pillW = min(max(78, ceil(pillTextSize.width) + 12), max(78, contentW - 70))
+        let pillRect = CGRect(x: ccRect.maxX + 5, y: curY, width: pillW, height: 14)
+        let isAutoNonEn = sourceBadgeText.contains("🌐→") && !sourceBadgeText.contains("EN")
+        let pillBg = isAutoNonEn
+            ? UIColor(red: 5/255, green: 150/255, blue: 105/255, alpha: 0.96)
+            : UIColor(red: 14/255, green: 116/255, blue: 144/255, alpha: 0.94)
+        pillBg.setFill()
+        UIBezierPath(roundedRect: pillRect, cornerRadius: 4.5).fill()
+
         NSAttributedString(
-            string: statusText,
+            string: pillText,
             attributes: [
-                .font: UIFont.systemFont(ofSize: 10.5, weight: .semibold),
+                .font: pillFont,
+                .foregroundColor: UIColor.white,
+                .paragraphStyle: headerStyle
+            ]
+        ).draw(with: CGRect(x: pillRect.minX + 6, y: curY + 0.5, width: pillW - 10, height: 13), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+
+        let metaText = Self.normalizeWrappableText("• \(displayMode.title) • \(routeBadgeText)")
+        let metaX = pillRect.maxX + 5
+        let metaW = max(24, (padX + contentW) - metaX)
+        NSAttributedString(
+            string: metaText,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 10.0, weight: .semibold),
                 .foregroundColor: isPausedState
                     ? UIColor(red: 248/255, green: 113/255, blue: 113/255, alpha: 1.0)
                     : mutedColor,
                 .shadow: shadow,
                 .paragraphStyle: headerStyle
             ]
-        ).draw(with: CGRect(x: ccRect.maxX + 6, y: curY + 0.5, width: max(60, contentW - 28), height: 14), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+        ).draw(with: CGRect(x: metaX, y: curY + 1, width: metaW, height: 13), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
         curY += 17
 
         // 2. Top Interactive Banner (PTT Vietnamese->Target OR Compact Word Lookup Card)

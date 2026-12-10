@@ -1318,9 +1318,13 @@ final class MainViewController: UIViewController {
             let badge = SpeechManager.shared.currentAutoBadge
             self.langButton.setTitle("\(badge) ▾", for: .normal)
             PiPManager.shared.contentVC.setSourceBadge(badge)
+            PiPManager.shared.contentVC.showLanguageDetectedBanner(
+                badge: SpeechManager.shared.extraDetectedBadge ?? detectedLang.shortBadge,
+                nameVi: detectedLang.displayNameVi
+            )
             if self.isRunning {
                 self.pttBannerLabel.isHidden = false
-                self.pttBannerLabel.text = "🌐 Tự nhận dạng: \(detectedLang.shortBadge) (\(detectedLang.displayNameVi)) → Tiếng Việt"
+                self.pttBannerLabel.text = "🌐 Tự nhận dạng: \(badge) (\(detectedLang.displayNameVi)) → Tiếng Việt"
             }
         }
         SpeechManager.shared.onRecognitionConfidence = { conf in
@@ -1458,7 +1462,14 @@ final class MainViewController: UIViewController {
         segmenter.onActiveClauseChanged = { [weak self] activeEn in
             guard let self = self else { return }
             self.currentActiveEn = activeEn
-            let pendingVi = self.currentActiveVi.isEmpty ? "Đang dịch..." : self.currentActiveVi
+            let pendingVi: String
+            if !self.currentActiveVi.isEmpty {
+                pendingVi = self.currentActiveVi
+            } else if SpeechManager.shared.sourceLanguage.isAuto {
+                pendingVi = "⏳ (từ \(SpeechManager.shared.effectiveSourceLanguage.displayNameVi)) Đang dịch..."
+            } else {
+                pendingVi = "⏳ Đang dịch..."
+            }
             PiPManager.shared.contentVC.updateActiveCaption(english: activeEn, vietnamese: pendingVi)
 
             if self.displayMode != .originalOnly {

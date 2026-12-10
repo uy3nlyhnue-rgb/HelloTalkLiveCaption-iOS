@@ -769,5 +769,16 @@ final class CaptionLogicTests: XCTestCase {
             ]
         )
         XCTAssertEqual(free.scorePercent, 100)
+
+        // 5. PiP Language Detected banner & highlighted pill render cleanly
+        let pipVC = PiPCaptionContentViewController()
+        let expNotice = expectation(description: "Show language detected banner")
+        pipVC.setSourceBadge("🌐→🇯🇵 JA")
+        pipVC.showLanguageDetectedBanner(badge: "🇯🇵 JA", nameVi: "Tiếng Nhật")
+        DispatchQueue.main.async { expNotice.fulfill() }
+        wait(for: [expNotice], timeout: 1.0)
+        XCTAssertTrue(pipVC.detectedNoticeText.contains("🇯🇵 JA"))
+        XCTAssertTrue(pipVC.detectedNoticeText.contains("Tiếng Nhật"))
+        XCTAssertNotNil(pipVC.renderPixelBuffer())
     }
 }
