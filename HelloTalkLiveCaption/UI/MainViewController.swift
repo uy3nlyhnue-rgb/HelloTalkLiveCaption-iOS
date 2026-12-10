@@ -34,12 +34,16 @@ final class MainViewController: UIViewController {
         let speakerTag: String
         var sourceBadge: String = "🇺🇸 EN"
         var isDraft: Bool = true
+        var copyableEnglish: String?
     }
 
     private final class TranscriptCardView: UIView {
         let turnId: UUID
         private let speakerTag: String
         private let speakerLabel: UILabel
+        private let copyButton: UIButton
+        private var copyableText: String?
+        private var onCopiedEnglish: ((String) -> Void)?
         private let enTextView: UITextView?
         private let viLabel: UILabel?
         private let viFont: UIFont
@@ -47,10 +51,19 @@ final class MainViewController: UIViewController {
         private let bubble = UIView()
         private let isRightBubble: Bool
 
-        init(turn: TranscriptTurn, displayMode: CaptionDisplayMode, sourceBadge: String, onWordTapTarget: Any?, onWordTapAction: Selector) {
+        init(
+            turn: TranscriptTurn,
+            displayMode: CaptionDisplayMode,
+            sourceBadge: String,
+            onWordTapTarget: Any?,
+            onWordTapAction: Selector,
+            onCopiedEnglish: ((String) -> Void)? = nil
+        ) {
             self.turnId = turn.id
-            self.isRightBubble = turn.speakerTag.hasSuffix("B")
+            self.isRightBubble = turn.speakerTag.hasSuffix("B") || turn.speakerTag.hasPrefix("Bạn")
             self.speakerTag = turn.speakerTag
+            self.copyableText = turn.copyableEnglish
+            self.onCopiedEnglish = onCopiedEnglish
             self.viFont = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 15.5 : 14, weight: .medium)
             self.viColor = HTTheme.skyCyan
 
@@ -77,15 +90,28 @@ final class MainViewController: UIViewController {
             speakerLbl.text = "\(turn.speakerTag) • \(sourceBadge)"
             speakerLbl.textColor = HTTheme.textMuted
             speakerLbl.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
+            speakerLbl.setContentHuggingPriority(.defaultLow, for: .horizontal)
             self.speakerLabel = speakerLbl
+
+            let copyBtn = UIButton(type: .system)
+            copyBtn.setTitle("📋 Copy Anh", for: .normal)
+            copyBtn.setTitleColor(HTTheme.skyCyan, for: .normal)
+            copyBtn.titleLabel?.font = UIFont.systemFont(ofSize: 10.5, weight: .bold)
+            copyBtn.backgroundColor = HTTheme.elevated
+            copyBtn.layer.cornerRadius = 7
+            copyBtn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+            copyBtn.isHidden = (turn.copyableEnglish?.isEmpty ?? true)
+            self.copyButton = copyBtn
 
             topMeta.addArrangedSubview(dot)
             topMeta.addArrangedSubview(speakerLbl)
+            topMeta.addArrangedSubview(copyBtn)
             col.addArrangedSubview(topMeta)
 
             let cardParagraph = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
 
-            if displayMode != .vietnameseOnly {
+            let showSourceLine = (displayMode != .vietnameseOnly) || turn.speakerTag.hasPrefix("Bạn")
+            if showSourceLine {
                 let enTv = UITextView()
                 enTv.backgroundColor = .clear
                 enTv.isEditable = false
@@ -106,7 +132,7 @@ final class MainViewController: UIViewController {
                 col.addArrangedSubview(enTv)
             }
 
-            if displayMode != .originalOnly {
+            if displayMode != .originalOnly || turn.speakerTag.hasPrefix("Bạn") {
                 let viLbl = UILabel()
                 viLbl.numberOfLines = 0
                 viLbl.lineBreakMode = .byWordWrapping
@@ -121,6 +147,7 @@ final class MainViewController: UIViewController {
             self.enTextView = createdEnTextView
             self.viLabel = createdViLabel
             super.init(frame: .zero)
+            copyBtn.addTarget(self, action: #selector(onCopyEnglishTapped), for: .touchUpInside)
 
             // Chat-bubble layout: speaker A on the left, speaker B on the right
             backgroundColor = .clear
@@ -171,8 +198,22 @@ final class MainViewController: UIViewController {
             refreshBubbleBorder()
         }
 
-        func updateSourceAndTranslation(sourceText: String, vietnamese: String, sourceBadge: String) {
+        @objc private func onCopyEnglishTapped() {
+            guard let text = copyableText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+            UIPasteboard.general.string = text
+            copyButton.setTitle("✓ Đã copy", for: .normal)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                self?.copyButton.setTitle("📋 Copy Anh", for: .normal)
+            }
+            onCopiedEnglish?(text)
+        }
+
+        func updateSourceAndTranslation(sourceText: String, vietnamese: String, sourceBadge: String, copyableEnglish: String? = nil, isDraft: Bool = false) {
             speakerLabel.text = "\(speakerTag) • \(sourceBadge)"
+            if let ce = copyableEnglish {
+                copyableText = ce
+                copyButton.isHidden = ce.isEmpty
+            }
             if let enTv = enTextView {
                 let cardParagraph = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
                 enTv.attributedText = NSAttributedString(
@@ -184,14 +225,18 @@ final class MainViewController: UIViewController {
                     ]
                 )
             }
-            updateVietnamese(vietnamese)
+            updateVietnamese(vietnamese, isDraft: isDraft)
         }
 
         func updateVietnamese(_ text: String, isDraft: Bool = false) {
             guard let viLbl = viLabel else { return }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let isPending = trimmed.isEmpty || trimmed == "..."
-            let display = isPending ? "🇻🇳 Đang dịch..." : "🇻🇳 \(isDraft ? "✎ " : "")\(PiPCaptionContentViewController.normalizeWrappableText(trimmed))"
+            let alreadyTagged = trimmed.hasPrefix("🗣 ") || trimmed.hasPrefix("🇻🇳 ")
+            let body = PiPCaptionContentViewController.normalizeWrappableText(trimmed)
+            let display = isPending
+                ? "🇻🇳 Đang dịch..."
+                : (alreadyTagged ? "\(isDraft ? "✎ " : "")\(body)" : "🇻🇳 \(isDraft ? "✎ " : "")\(body)")
             let color = isPending ? HTTheme.textMuted : viColor
             let style = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
             viLbl.attributedText = NSAttributedString(
@@ -215,6 +260,9 @@ final class MainViewController: UIViewController {
     private var isAutoSpeakPtt = false
     private var isPipCenterVietnamesePtt = true
     private var isShowPipQuickReply = true
+    private var isAutoCopyViToEn = false
+    private var activeViPttTurnId: UUID?
+    private var latestViPttSpokenText = ""
     private var themeIndex = 0
     private var fontSizePt: CGFloat = 17
     private var pipSizePreset = 1
@@ -505,6 +553,30 @@ final class MainViewController: UIViewController {
         sw.isOn = true
         sw.onTintColor = HTTheme.htBlue
         return sw
+    }()
+
+    private let autoCopySwitch: UISwitch = {
+        let sw = UISwitch()
+        sw.isOn = false
+        sw.onTintColor = HTTheme.greenLive
+        return sw
+    }()
+
+    private let autoCopyRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 8
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let autoCopyLabel: UILabel = {
+        let l = UILabel()
+        l.text = "📋 Tự copy tiếng Anh khi nói Việt"
+        l.textColor = HTTheme.textPrimary
+        l.font = UIFont.systemFont(ofSize: 13.5, weight: .medium)
+        return l
     }()
 
     private lazy var btnPipAction = makeChipBtn("PiP:🎙Việt", color: HTTheme.greenLive)
@@ -838,6 +910,7 @@ final class MainViewController: UIViewController {
             ("Độ trong suốt nền PiP", pipOpacityRow),
             (nil, pipOpacityPresets),
             ("Gợi ý trả lời nhanh", pipQuickReplyRow),
+            (nil, autoCopyRow),
             (nil, quickReplyScroll),
             ("Khác (Gemini Key / Hướng dẫn)", linksRow)
         ]
@@ -927,6 +1000,8 @@ final class MainViewController: UIViewController {
         isShowPipQuickReply = ud.object(forKey: "show_pip_quick_reply") as? Bool ?? true
         pipQuickReplySwitch.isOn = isShowPipQuickReply
         PiPManager.shared.contentVC.setQuickReplyVisible(isShowPipQuickReply)
+        isAutoCopyViToEn = ud.bool(forKey: "auto_copy_vi_to_en")
+        autoCopySwitch.isOn = isAutoCopyViToEn
 
         let savedLang: SourceLanguage
         if !ud.bool(forKey: "did_migrate_auto_v1223") {
@@ -1010,6 +1085,8 @@ final class MainViewController: UIViewController {
 
         pipQuickReplyRow.addArrangedSubview(pipQuickReplyLabel)
         pipQuickReplyRow.addArrangedSubview(pipQuickReplySwitch)
+        autoCopyRow.addArrangedSubview(autoCopyLabel)
+        autoCopyRow.addArrangedSubview(autoCopySwitch)
 
         [btnTheme, btnFilter, btnAutoSpeak, btnPipAction, btnPause, btnCopyAll, btnClear].forEach {
             controlStrip.addArrangedSubview($0)
@@ -1168,6 +1245,7 @@ final class MainViewController: UIViewController {
         btnAutoSpeak.addTarget(self, action: #selector(onAutoSpeakTapped), for: .touchUpInside)
         btnPipAction.addTarget(self, action: #selector(onPipActionToggleTapped), for: .touchUpInside)
         pipQuickReplySwitch.addTarget(self, action: #selector(onPipQuickReplySwitchChanged), for: .valueChanged)
+        autoCopySwitch.addTarget(self, action: #selector(onAutoCopySwitchChanged), for: .valueChanged)
         btnPause.addTarget(self, action: #selector(onPauseTapped), for: .touchUpInside)
         btnCopyAll.addTarget(self, action: #selector(onCopyAllTapped), for: .touchUpInside)
         btnClear.addTarget(self, action: #selector(onClearTapped), for: .touchUpInside)
@@ -1234,9 +1312,51 @@ final class MainViewController: UIViewController {
             PiPManager.shared.contentVC.updateRouteBadge(concise)
         }
         SpeechManager.shared.onVietnamesePttPartial = { [weak self] viText in
-            self?.pttBannerLabel.isHidden = false
-            self?.pttBannerLabel.text = "🎙 Đang nghe: \"\(viText)\""
+            guard let self = self else { return }
+            self.latestViPttSpokenText = viText
+            self.pttBannerLabel.isHidden = false
+            self.pttBannerLabel.text = "🎙 Đang nghe: \"\(viText)\""
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: viText, translatedTarget: nil)
+
+            let trimmed = viText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if self.activeViPttTurnId == nil {
+                self.activeViPttTurnId = self.appendTranscriptTurn(
+                    english: "Đang dịch sang tiếng Anh...",
+                    vietnamese: trimmed,
+                    accentColor: HTTheme.greenLive,
+                    speakerTag: "Bạn nói (Việt→Anh)",
+                    sourceBadge: "🇻🇳⇄🇺🇸 EN"
+                )
+            } else if let tid = self.activeViPttTurnId {
+                self.updateTranscriptTurnSourceAndTranslation(
+                    turnId: tid,
+                    sourceText: self.historyTurns.first(where: { $0.id == tid })?.english ?? "Đang dịch sang tiếng Anh...",
+                    vietnamese: trimmed,
+                    sourceBadge: "🇻🇳⇄🇺🇸 EN",
+                    isDraft: true
+                )
+            }
+
+            TranslationManager.shared.translateViToTargetDebounced(vietnameseText: trimmed) { [weak self] liveEn, livePh in
+                guard let self = self, SpeechManager.shared.isVietnamesePttActive else { return }
+                if let tid = self.activeViPttTurnId {
+                    let sub = livePh.isEmpty ? trimmed : "🗣 \(livePh) • 🇻🇳 \(trimmed)"
+                    self.updateTranscriptTurnSourceAndTranslation(
+                        turnId: tid,
+                        sourceText: liveEn,
+                        vietnamese: sub,
+                        sourceBadge: "🇻🇳⇄🇺🇸 EN",
+                        copyableEnglish: liveEn,
+                        isDraft: true
+                    )
+                }
+                PiPManager.shared.contentVC.updateVietnamesePttState(
+                    isListening: true,
+                    spokenText: "\(trimmed) → \(liveEn)",
+                    translatedTarget: nil
+                )
+            }
         }
         SpeechManager.shared.onVietnamesePttAutoFinish = { [weak self] in
             guard let self = self, self.isPttHandsFree else { return }
@@ -1519,6 +1639,11 @@ final class MainViewController: UIViewController {
         PiPManager.shared.contentVC.setQuickReplyVisible(isShowPipQuickReply)
     }
 
+    @objc private func onAutoCopySwitchChanged() {
+        isAutoCopyViToEn = autoCopySwitch.isOn
+        UserDefaults.standard.set(isAutoCopyViToEn, forKey: "auto_copy_vi_to_en")
+    }
+
     @objc private func onPauseTapped() {
         guard isRunning else { return }
         isPaused.toggle()
@@ -1759,13 +1884,16 @@ final class MainViewController: UIViewController {
         vietnamese: String,
         accentColor: UIColor = HTTheme.htBlue,
         speakerTag: String = "Người nói A",
+        sourceBadge: String? = nil,
+        copyableEnglish: String? = nil,
         animatedScroll: Bool = true
     ) -> UUID {
         let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
 
-        let badge = SpeechManager.shared.currentAutoBadge
+        let badge = sourceBadge ?? SpeechManager.shared.currentAutoBadge
         var turn = TranscriptTurn(english: english, vietnamese: vietnamese, accentColor: accentColor, speakerTag: speakerTag)
         turn.sourceBadge = badge
+        turn.copyableEnglish = copyableEnglish
         historyTurns.append(turn)
 
         var nextAnchor = anchor
@@ -1788,7 +1916,11 @@ final class MainViewController: UIViewController {
             displayMode: displayMode,
             sourceBadge: turn.sourceBadge,
             onWordTapTarget: self,
-            onWordTapAction: #selector(handleTranscriptWordTap(_:))
+            onWordTapAction: #selector(handleTranscriptWordTap(_:)),
+            onCopiedEnglish: { [weak self] copied in
+                self?.pttBannerLabel.isHidden = false
+                self?.pttBannerLabel.text = "📋 Đã copy: \"\(copied)\""
+            }
         )
         cardViewsByTurnId[turn.id] = card
         transcriptStack.addArrangedSubview(card)
@@ -1830,16 +1962,33 @@ final class MainViewController: UIViewController {
         }
     }
 
-    func updateTranscriptTurnSourceAndTranslation(turnId: UUID, sourceText: String, vietnamese: String, sourceBadge: String) {
+    func updateTranscriptTurnSourceAndTranslation(
+        turnId: UUID,
+        sourceText: String,
+        vietnamese: String,
+        sourceBadge: String,
+        copyableEnglish: String? = nil,
+        isDraft: Bool = false
+    ) {
         guard let idx = historyTurns.firstIndex(where: { $0.id == turnId }) else { return }
         historyTurns[idx].english = sourceText
         historyTurns[idx].vietnamese = vietnamese
         historyTurns[idx].sourceBadge = sourceBadge
+        historyTurns[idx].isDraft = isDraft
+        if let ce = copyableEnglish {
+            historyTurns[idx].copyableEnglish = ce
+        }
         guard let card = cardViewsByTurnId[turnId] else { return }
 
         let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
         UIView.performWithoutAnimation {
-            card.updateSourceAndTranslation(sourceText: sourceText, vietnamese: vietnamese, sourceBadge: sourceBadge)
+            card.updateSourceAndTranslation(
+                sourceText: sourceText,
+                vietnamese: vietnamese,
+                sourceBadge: sourceBadge,
+                copyableEnglish: copyableEnglish,
+                isDraft: isDraft
+            )
             view.layoutIfNeeded()
             transcriptScroll.layoutIfNeeded()
         }
@@ -1870,7 +2019,11 @@ final class MainViewController: UIViewController {
                     displayMode: displayMode,
                     sourceBadge: turn.sourceBadge,
                     onWordTapTarget: self,
-                    onWordTapAction: #selector(handleTranscriptWordTap(_:))
+                    onWordTapAction: #selector(handleTranscriptWordTap(_:)),
+                    onCopiedEnglish: { [weak self] copied in
+                        self?.pttBannerLabel.isHidden = false
+                        self?.pttBannerLabel.text = "📋 Đã copy: \"\(copied)\""
+                    }
                 )
                 cardViewsByTurnId[turn.id] = card
                 transcriptStack.addArrangedSubview(card)
@@ -2133,51 +2286,70 @@ final class MainViewController: UIViewController {
     // MARK: - Push-to-Speak (Hold OR Tap Hands-Free!)
 
     @objc private func onPttTouchDown() {
-        guard isRunning else {
-            pttBannerLabel.isHidden = false
-            pttBannerLabel.text = "Hãy bấm 'CC Bật Live (PiP)' trước khi nói Việt!"
-            return
-        }
         if isPttHandsFree {
             finishVietnamesePttCapture()
             return
         }
-        if ttsSynth.isSpeaking {
-            ttsSynth.stopSpeaking(at: .immediate)
+        let beginCapture: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            if self.ttsSynth.isSpeaking {
+                self.ttsSynth.stopSpeaking(at: .immediate)
+            }
+            self.pttDownTime = Date()
+            self.latestViPttSpokenText = ""
+            self.activeViPttTurnId = nil
+            self.pttButton.setTitle("🔴 Đang nghe...", for: .normal)
+            self.pttButton.backgroundColor = HTTheme.coral
+            self.pttBannerLabel.isHidden = false
+            self.pttBannerLabel.text = "🔇 Đang nghe Nói Việt (nói xong thả tay hoặc chạm lại)..."
+            PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
+            SpeechManager.shared.startVietnamesePtt()
         }
-        pttDownTime = Date()
-        pttButton.setTitle("🔴 Đang nghe...", for: .normal)
-        pttButton.backgroundColor = HTTheme.coral
-        pttBannerLabel.isHidden = false
-        pttBannerLabel.text = "🔇 Đang nghe Nói Việt (cách ly mic, không lẫn room)..."
-        PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
-        SpeechManager.shared.startVietnamesePtt()
+        if SpeechManager.shared.hasSpeechAndMicPermission {
+            beginCapture()
+        } else {
+            SpeechManager.shared.requestPermissions { [weak self] granted in
+                if granted {
+                    beginCapture()
+                } else {
+                    self?.pttBannerLabel.isHidden = false
+                    self?.pttBannerLabel.text = "⚠ Hãy cấp quyền Mic & Speech trong Cài đặt iPhone."
+                }
+            }
+        }
     }
 
     private func togglePiPVietnamesePtt() {
-        guard isRunning else {
-            pttBannerLabel.isHidden = false
-            pttBannerLabel.text = "Hãy bấm 'CC Bật Live (PiP)' trước khi Nói Việt!"
-            return
-        }
         if isPttHandsFree {
             finishVietnamesePttCapture()
         } else {
-            if ttsSynth.isSpeaking {
-                ttsSynth.stopSpeaking(at: .immediate)
+            let beginHandsFree: () -> Void = { [weak self] in
+                guard let self = self else { return }
+                if self.ttsSynth.isSpeaking {
+                    self.ttsSynth.stopSpeaking(at: .immediate)
+                }
+                self.isPttHandsFree = true
+                self.latestViPttSpokenText = ""
+                self.activeViPttTurnId = nil
+                self.pttButton.setTitle("⏹ Bấm để dịch", for: .normal)
+                self.pttButton.backgroundColor = HTTheme.coral
+                self.pttBannerLabel.isHidden = false
+                self.pttBannerLabel.text = "🔇 Đang nghe Nói Việt (tự dịch sau 1.8s im lặng)..."
+                PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
+                SpeechManager.shared.startVietnamesePtt(autoFinishOnSilence: true)
             }
-            isPttHandsFree = true
-            pttButton.setTitle("⏹ Bấm để dịch", for: .normal)
-            pttButton.backgroundColor = HTTheme.coral
-            pttBannerLabel.isHidden = false
-            pttBannerLabel.text = "🔇 Đang nghe Nói Việt (cách ly mic, không lẫn room)..."
-            PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
-            SpeechManager.shared.startVietnamesePtt(autoFinishOnSilence: true)
+            if SpeechManager.shared.hasSpeechAndMicPermission {
+                beginHandsFree()
+            } else {
+                SpeechManager.shared.requestPermissions { [weak self] granted in
+                    if granted { beginHandsFree() }
+                }
+            }
         }
     }
 
     @objc private func onPttTouchUp() {
-        guard isRunning else { return }
+        guard SpeechManager.shared.isVietnamesePttActive else { return }
         if isPttHandsFree {
             isPttHandsFree = false
             return
@@ -2186,6 +2358,7 @@ final class MainViewController: UIViewController {
         if held < 0.4 {
             isPttHandsFree = true
             pttButton.setTitle("⏹ Bấm để dịch", for: .normal)
+            SpeechManager.shared.startVietnamesePtt(autoFinishOnSilence: true)
             return
         }
         finishVietnamesePttCapture()
@@ -2199,23 +2372,84 @@ final class MainViewController: UIViewController {
 
         let viSpoken = SpeechManager.shared.finishVietnamesePtt()
         PiPManager.shared.setPlayingState(true, updateBannerPaused: false)
+        let pendingCardId = activeViPttTurnId
+        activeViPttTurnId = nil
+
         guard !viSpoken.isEmpty else {
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: false, spokenText: nil, translatedTarget: nil)
             return
         }
 
         pttBannerLabel.isHidden = false
-        pttBannerLabel.text = "⚡ Đang dịch sang \(targetLang.displayNameVi): \"\(viSpoken)\"..."
-        TranslationManager.shared.translateViToTargetWithPhonetic(vietnameseText: viSpoken) { [weak self] targetText, phonetic in
-            self?.presentTranslatedReply(targetText, phonetic: phonetic, language: targetLang)
-        }
+        pttBannerLabel.text = "⚡ Đang hoàn tất dịch sang \(targetLang.displayNameVi): \"\(viSpoken)\"..."
+        let geminiKey = UserDefaults.standard.string(forKey: "gemini_api_key")
+        TranslationManager.shared.translateViToTargetWithPhonetic(
+            vietnameseText: viSpoken,
+            geminiApiKey: geminiKey,
+            onPolish: { [weak self] polishedText, polishedPhonetic in
+                self?.presentTranslatedReply(
+                    polishedText,
+                    phonetic: polishedPhonetic,
+                    language: targetLang,
+                    viSpoken: viSpoken,
+                    turnId: pendingCardId
+                )
+            },
+            completion: { [weak self] targetText, phonetic in
+                self?.presentTranslatedReply(
+                    targetText,
+                    phonetic: phonetic,
+                    language: targetLang,
+                    viSpoken: viSpoken,
+                    turnId: pendingCardId
+                )
+            }
+        )
     }
 
-    private func presentTranslatedReply(_ targetText: String, phonetic: String, language: SourceLanguage) {
+    private func presentTranslatedReply(
+        _ targetText: String,
+        phonetic: String,
+        language: SourceLanguage,
+        viSpoken: String? = nil,
+        turnId: UUID? = nil
+    ) {
         pttBannerLabel.isHidden = false
+        let subNote: String
+        if let vi = viSpoken, !vi.isEmpty {
+            subNote = phonetic.isEmpty ? "🇻🇳 \(vi)" : "🗣 \(phonetic)\n🇻🇳 \(vi)"
+        } else {
+            subNote = phonetic.isEmpty ? "" : "🗣 \(phonetic)"
+        }
         pttBannerLabel.text = phonetic.isEmpty
-            ? "💬 ĐỌC (\(language.shortBadge)): \(targetText)"
-            : "💬 ĐỌC (\(language.shortBadge)): \(targetText)\n🗣 \(phonetic)"
+            ? "💬 \(language.shortBadge): \(targetText)"
+            : "💬 \(language.shortBadge): \(targetText)\n🗣 \(phonetic)"
+
+        let badge = "🇻🇳⇄\(language.shortBadge)"
+        if let tid = turnId, historyTurns.contains(where: { $0.id == tid }) {
+            updateTranscriptTurnSourceAndTranslation(
+                turnId: tid,
+                sourceText: targetText,
+                vietnamese: subNote,
+                sourceBadge: badge,
+                copyableEnglish: targetText,
+                isDraft: false
+            )
+        } else {
+            appendTranscriptTurn(
+                english: targetText,
+                vietnamese: subNote,
+                accentColor: HTTheme.greenLive,
+                speakerTag: "Bạn nói (Việt→Anh)",
+                sourceBadge: badge,
+                copyableEnglish: targetText
+            )
+        }
+
+        if isAutoCopyViToEn {
+            UIPasteboard.general.string = targetText
+        }
+
         PiPManager.shared.contentVC.updateVietnamesePttState(
             isListening: false,
             spokenText: nil,

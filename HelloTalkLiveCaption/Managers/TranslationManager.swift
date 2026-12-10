@@ -7,6 +7,7 @@ final class TranslationManager {
 
     private let cache = NSCache<NSString, NSString>()
     private var debounceWorkItem: DispatchWorkItem?
+    private var viToTargetDebounceWorkItem: DispatchWorkItem?
     private let session: URLSession
     private(set) var sourceLanguage: SourceLanguage = .english
 
@@ -249,9 +250,9 @@ final class TranslationManager {
         }
     }
 
-    func translateViToTargetWithPhonetic(vietnameseText: String, completion: @escaping (String, String) -> Void) {
+    func translateViToTargetDebounced(vietnameseText: String, completion: @escaping (String, String) -> Void) {
         let clean = vietnameseText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+        guard clean.count >= 2 else { return }
         let lang = sourceLanguage.pttTargetLanguage
         let tl = lang.translateCode
         let key = "vi2\(tl):\(clean)"
@@ -262,10 +263,107 @@ final class TranslationManager {
             completion(cached, phonetic)
             return
         }
+        DispatchQueue.main.async { [weak self] in
+            self?.viToTargetDebounceWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                self?.queryGoogleNMTFull(text: clean, from: "vi", to: tl, cacheKey: key, romCacheKey: romKey, preferSourceTranslit: false) { translated, remoteRm, _ in
+                    let phonetic = PhoneticHelper.shared.formatPronunciation(targetText: translated, language: lang, remoteTransliteration: remoteRm)
+                    completion(translated, phonetic)
+                }
+            }
+            self?.viToTargetDebounceWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: item)
+        }
+    }
+
+    func translateViToTargetWithPhonetic(
+        vietnameseText: String,
+        geminiApiKey: String? = nil,
+        onPolish: ((String, String) -> Void)? = nil,
+        completion: @escaping (String, String) -> Void
+    ) {
+        let clean = vietnameseText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.viToTargetDebounceWorkItem?.cancel()
+            self?.viToTargetDebounceWorkItem = nil
+        }
+
+        let lang = sourceLanguage.pttTargetLanguage
+        let tl = lang.translateCode
+        let key = "vi2\(tl):\(clean)"
+        let romKey = "vi2\(tl)_rm:\(clean)"
+
+        let deliver: (String, String) -> Void = { [weak self] translated, phonetic in
+            completion(translated, phonetic)
+            guard let self = self, let onPolish = onPolish else { return }
+            let gKey = (geminiApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if gKey.count > 15 && clean.components(separatedBy: .whitespaces).filter({ !$0.isEmpty }).count >= 2 {
+                self.polishVietnameseToTargetWithGemini(
+                    vietnameseText: clean,
+                    draftTarget: translated,
+                    targetLanguage: lang,
+                    apiKey: gKey
+                ) { polishedText in
+                    let polishedPhon = PhoneticHelper.shared.formatPronunciation(
+                        targetText: polishedText,
+                        language: lang,
+                        remoteTransliteration: nil
+                    )
+                    self.cache.setObject(polishedText as NSString, forKey: key as NSString)
+                    onPolish(polishedText, polishedPhon)
+                }
+            }
+        }
+
+        if let cached = cache.object(forKey: key as NSString) as String? {
+            let cachedRm = cache.object(forKey: romKey as NSString) as String?
+            let phonetic = PhoneticHelper.shared.formatPronunciation(targetText: cached, language: lang, remoteTransliteration: cachedRm)
+            deliver(cached, phonetic)
+            return
+        }
         queryGoogleNMTFull(text: clean, from: "vi", to: tl, cacheKey: key, romCacheKey: romKey, preferSourceTranslit: false) { translated, remoteRm, _ in
             let phonetic = PhoneticHelper.shared.formatPronunciation(targetText: translated, language: lang, remoteTransliteration: remoteRm)
-            completion(translated, phonetic)
+            deliver(translated, phonetic)
         }
+    }
+
+    private func polishVietnameseToTargetWithGemini(
+        vietnameseText: String,
+        draftTarget: String,
+        targetLanguage: SourceLanguage,
+        apiKey: String,
+        completion: @escaping (String) -> Void
+    ) {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(apiKey)") else { return }
+        let ctxBlock = recentSentences.isEmpty ? "" : "Recent room context: " + recentSentences.suffix(3).map { "\"\($0)\"" }.joined(separator: " / ") + "\n"
+        let prompt = """
+        Convert this spoken Vietnamese sentence into natural, conversational \(targetLanguage.displayNameVi) suitable for speaking aloud or sending in a live chat/voice room.
+        \(ctxBlock)Vietnamese: "\(vietnameseText)"
+        Draft translation: "\(draftTarget)"
+        Return ONLY the 1 natural sentence in \(targetLanguage.displayNameVi), no quotes, no explanation.
+        """
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 3.2
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["contents": [["parts": [["text": prompt]]]]])
+
+        session.dataTask(with: req) { data, response, err in
+            guard let data = data, err == nil,
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let candidates = root["candidates"] as? [[String: Any]],
+                  let content = candidates.first?["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]],
+                  var raw = parts.first?["text"] as? String else { return }
+            raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'"))
+            guard !raw.isEmpty, raw.count <= max(80, vietnameseText.count * 5) else { return }
+            DispatchQueue.main.async {
+                completion(raw)
+            }
+        }.resume()
     }
 
     /// Looks up a tapped word: returns Vietnamese meaning + pronunciation guide (auto-detects exact language if in Auto mode).

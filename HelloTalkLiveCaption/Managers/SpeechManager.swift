@@ -188,6 +188,7 @@ final class SpeechManager: NSObject {
     private(set) var isListening = false
     private(set) var isPaused = false
     private(set) var isVietnamesePttActive = false
+    private var pttStandaloneCapture = false
     private(set) var isBroadcastRunning = false
     private(set) var broadcastPacketsReceived: Int = 0
 
@@ -426,6 +427,11 @@ final class SpeechManager: NSObject {
         return outputs.first?.portName ?? "Loa iPhone"
     }
 
+    var hasSpeechAndMicPermission: Bool {
+        SFSpeechRecognizer.authorizationStatus() == .authorized &&
+        AVAudioSession.sharedInstance().recordPermission == .granted
+    }
+
     func requestPermissions(completion: @escaping (Bool) -> Void) {
         SFSpeechRecognizer.requestAuthorization { authStatus in
             DispatchQueue.main.async {
@@ -548,15 +554,28 @@ final class SpeechManager: NSObject {
     }
 
     func startVietnamesePtt(autoFinishOnSilence: Bool = false) {
-        guard isListening else { return }
         cancelPttAutoTimers()
         clearPreRollBuffer()
         latestViPttTranscript = ""
         isVietnamesePttActive = true
+        pttStandaloneCapture = !isListening
         probeTasks.forEach { $0.cancel() }
         probeTasks.removeAll()
         isProbeRunning = false
-        if inputMode == .broadcastInternal {
+
+        if pttStandaloneCapture {
+            do {
+                try configureAudioSession(forVietnamesePtt: true)
+                try startAudioEngineCapture()
+            } catch {
+                isVietnamesePttActive = false
+                pttStandaloneCapture = false
+                DispatchQueue.main.async { [weak self] in
+                    self?.onVietnamesePttError?("Không mở được Mic: \(error.localizedDescription)")
+                }
+                return
+            }
+        } else if inputMode == .broadcastInternal {
             stopBroadcastReceivers()
             do {
                 try configureAudioSession(forVietnamesePtt: true)
@@ -602,8 +621,20 @@ final class SpeechManager: NSObject {
         clearPreRollBuffer()
         let captured = latestViPttTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         latestViPttTranscript = ""
+        let wasStandalone = pttStandaloneCapture
+        pttStandaloneCapture = false
         isVietnamesePttActive = false
-        if isListening {
+        if wasStandalone && !isListening {
+            audioLock.lock()
+            taskGeneration &+= 1
+            activeTask?.cancel()
+            activeTask = nil
+            activeRequest?.endAudio()
+            activeRequest = nil
+            audioLock.unlock()
+            stopAudioEngineCapture()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } else if isListening {
             if inputMode == .broadcastInternal {
                 stopAudioEngineCapture()
                 try? configureAudioSession(forVietnamesePtt: false)
@@ -1116,7 +1147,7 @@ final class SpeechManager: NSObject {
 
         let recognizer = forVietnamese ? (viRecognizer ?? sourceRecognizer) : sourceRecognizer
         let newTask = recognizer?.recognitionTask(with: req) { [weak self] result, error in
-            guard let self = self, self.isListening else { return }
+            guard let self = self, (self.isListening || self.isVietnamesePttActive) else { return }
             self.audioLock.lock()
             let isCurrentGen = (self.taskGeneration == myGeneration)
             if isCurrentGen && result != nil {

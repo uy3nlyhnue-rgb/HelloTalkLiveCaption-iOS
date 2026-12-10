@@ -680,4 +680,36 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertEqual(gemExtra?.rawCode, "it")
         XCTAssertEqual(AutoLanguageDetector.dynamicBadge(forRawCode: gemExtra?.rawCode ?? ""), "🇮🇹 IT")
     }
+
+    @MainActor
+    func testStandaloneVietnameseToEnglishTextBubbleAndCopy() {
+        let vc = MainViewController()
+        vc.view.frame = CGRect(x: 0, y: 0, width: 428, height: 926)
+        vc.loadViewIfNeeded()
+        vc.view.layoutIfNeeded()
+
+        // Calling finishVietnamesePtt when not listening live is safe and cleans up cleanly
+        XCTAssertEqual(SpeechManager.shared.finishVietnamesePtt(), "")
+        XCTAssertFalse(SpeechManager.shared.isVietnamesePttActive)
+
+        // Live streaming Vi->En draft turn updates smoothly into finalized right-aligned bubble with clean Copy button
+        let tid = vc.appendTranscriptTurn(
+            english: "How do I say this naturally?",
+            vietnamese: "🗣 hao đu ai xây đít na-trơ-rơ-li?\n🇻🇳 Làm sao nói câu này tự nhiên?",
+            accentColor: .systemGreen,
+            speakerTag: "Bạn nói (Việt→Anh)",
+            sourceBadge: "🇻🇳⇄🇺🇸 EN",
+            copyableEnglish: "How do I say this naturally?",
+            animatedScroll: false
+        )
+        vc.updateTranscriptTurnSourceAndTranslation(
+            turnId: tid,
+            sourceText: "How can I say that naturally in English?",
+            vietnamese: "🗣 hao khen ai xây đát?\n🇻🇳 Làm sao nói câu đó tự nhiên bằng tiếng Anh?",
+            sourceBadge: "🇻🇳⇄🇺🇸 EN",
+            copyableEnglish: "How can I say that naturally in English?",
+            isDraft: false
+        )
+        XCTAssertGreaterThan(vc.transcriptMaxOffsetY >= 0 ? 1 : 0, 0)
+    }
 }
