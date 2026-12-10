@@ -188,6 +188,7 @@ final class SpeechManager: NSObject {
     }
     private(set) var isListening = false
     private(set) var isPaused = false
+    private var isSessionInterrupted = false
     private(set) var isVietnamesePttActive = false
     private var pttStandaloneCapture = false
     private(set) var isEnglishCheckActive = false
@@ -484,6 +485,7 @@ final class SpeechManager: NSObject {
         restartWorkItem = nil
         isListening = false
         isPaused = false
+        isSessionInterrupted = false
         isVietnamesePttActive = false
 
         audioLock.lock()
@@ -1424,10 +1426,10 @@ final class SpeechManager: NSObject {
             let speechIdle = now.timeIntervalSince(self.lastSpeechCallbackTime)
             self.audioLock.unlock()
 
-            // Keep background PiP & Broadcast alive across app switches (YouTube/TikTok/Safari/Zoom/etc.)
-            if self.inputMode == .broadcastInternal && self.silentKeepAlivePlayer?.isPlaying != true {
+            // Keep background PiP & Broadcast alive only when not interrupted by an active foreground VoIP room
+            if self.inputMode == .broadcastInternal && !self.isSessionInterrupted && !self.isBroadcastRunning && self.silentKeepAlivePlayer?.isPlaying != true {
                 DispatchQueue.main.async { [weak self] in
-                    guard let self = self, self.isListening, self.inputMode == .broadcastInternal, !self.isVietnamesePttActive else { return }
+                    guard let self = self, self.isListening, self.inputMode == .broadcastInternal, !self.isSessionInterrupted, !self.isBroadcastRunning, !self.isVietnamesePttActive else { return }
                     try? self.configureAudioSession(forVietnamesePtt: false)
                     self.startSilentKeepAlive()
                 }
@@ -1702,12 +1704,19 @@ final class SpeechManager: NSObject {
               let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
 
         if type == .began && isListening {
-            if inputMode != .broadcastInternal {
+            isSessionInterrupted = true
+            if inputMode == .broadcastInternal && !isVietnamesePttActive {
+                // Yield audio session cleanly so foreground VoIP voice rooms (Bigo/HelloTalk/Discord) never drop audio
+                stopSilentKeepAlive()
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            } else {
+                stopAudioEngineCapture()
                 DispatchQueue.main.async { [weak self] in
-                    self?.onError?("Micro bị ứng dụng đang mở chiếm quyền. Hãy chuyển sang 'Nội Bộ Mọi App' + Bật Truyền Phát!")
+                    self?.onError?("Phòng Voice đang dùng Mic VoIP nên app tạm nhường âm thanh (tránh mất tiếng phòng). Hãy dùng 'Nội Bộ Mọi App' hoặc nghe không bật Mic!")
                 }
             }
         } else if type == .ended && isListening {
+            isSessionInterrupted = false
             try? configureAudioSession(forVietnamesePtt: isVietnamesePttActive)
             if inputMode == .broadcastInternal && !isVietnamesePttActive {
                 startSilentKeepAlive()
@@ -1723,9 +1732,13 @@ final class SpeechManager: NSObject {
         guard let info = notification.userInfo,
               let raw = info[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
               let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
-        if hint == .end {
+        if hint == .begin {
+            isSessionInterrupted = true
+            stopSilentKeepAlive()
+        } else if hint == .end {
+            isSessionInterrupted = false
             DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.isListening, self.inputMode == .broadcastInternal else { return }
+                guard let self = self, self.isListening, self.inputMode == .broadcastInternal, !self.isSessionInterrupted else { return }
                 try? self.configureAudioSession(forVietnamesePtt: false)
                 self.startSilentKeepAlive()
             }
@@ -1804,7 +1817,7 @@ final class SpeechManager: NSObject {
                     } else if cfName.hasSuffix("audio.active") {
                         mapped = "✓ Đã thu âm thanh nội bộ từ ứng dụng đang phát!"
                     } else if cfName.hasSuffix("audio.silent") {
-                        mapped = "⚠ App đang phát im lặng hoặc bật DRM (Netflix/Apple TV+). Thử phát video hoặc dùng Mic iPhone!"
+                        mapped = "⚠ Phòng Voice bật Mic VoIP nên iOS khóa thu nội bộ! Hãy Tắt Mic phòng (chỉ nghe) hoặc mở Loa ngoài + Mic iPhone."
                     } else {
                         mapped = "📡 Extension đã kết nối UDP OK! Đang chờ âm thanh..."
                     }
