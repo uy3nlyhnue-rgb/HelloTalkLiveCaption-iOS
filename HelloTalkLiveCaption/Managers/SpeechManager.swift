@@ -238,6 +238,7 @@ final class SpeechManager: NSObject {
     var onVietnamesePttPartial: ((String) -> Void)?
     var onVietnamesePttAutoFinish: (() -> Void)?
     var onVietnamesePttError: ((String) -> Void)?
+    var isPiPActiveProvider: (() -> Bool)?
     var onEnglishCheckPartial: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
     var onEnglishCheckAutoFinish: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
     var onEnglishCheckError: ((String) -> Void)?
@@ -619,12 +620,22 @@ final class SpeechManager: NSObject {
         }
         beginRecognitionTask(forVietnamese: true)
         if autoFinishOnSilence {
+            armVietnamesePttSilenceAutoFinish()
+        }
+    }
+
+    func armVietnamesePttSilenceAutoFinish() {
+        guard isVietnamesePttActive else { return }
+        if pttMaxTimeoutWorkItem == nil {
             let maxItem = DispatchWorkItem { [weak self] in
                 guard let self = self, self.isVietnamesePttActive else { return }
                 self.onVietnamesePttAutoFinish?()
             }
             pttMaxTimeoutWorkItem = maxItem
             DispatchQueue.main.asyncAfter(deadline: .now() + 12.0, execute: maxItem)
+        }
+        if !latestViPttTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            schedulePttSilenceAutoFinish()
         }
     }
 
@@ -645,7 +656,9 @@ final class SpeechManager: NSObject {
             activeRequest = nil
             audioLock.unlock()
             stopAudioEngineCapture()
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            if !(isPiPActiveProvider?() ?? false) {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
         } else if isListening {
             if inputMode == .broadcastInternal {
                 stopAudioEngineCapture()
@@ -757,7 +770,9 @@ final class SpeechManager: NSObject {
             activeRequest = nil
             audioLock.unlock()
             stopAudioEngineCapture()
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            if !(isPiPActiveProvider?() ?? false) {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
         } else if isListening {
             if inputMode == .broadcastInternal {
                 stopAudioEngineCapture()
@@ -1398,6 +1413,15 @@ final class SpeechManager: NSObject {
                 }
             }
 
+            if let err = error, forVietnamese && self.isVietnamesePttActive && self.latestViPttTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                DispatchQueue.main.async {
+                    guard self.isVietnamesePttActive else { return }
+                    _ = self.finishVietnamesePtt()
+                    self.onVietnamesePttError?("Chưa nhận được giọng Tiếng Việt (\(err.localizedDescription)). Hãy nói gần mic hơn.")
+                }
+                return
+            }
+
             if (error != nil || result?.isFinal == true) && self.isListening && !self.isVietnamesePttActive {
                 let delay: TimeInterval = (result?.isFinal == true && error == nil) ? 0.12 : 0.45
                 self.scheduleTaskRestart(expectedGeneration: myGeneration, delay: delay)
@@ -1706,9 +1730,8 @@ final class SpeechManager: NSObject {
         if type == .began && isListening {
             isSessionInterrupted = true
             if inputMode == .broadcastInternal && !isVietnamesePttActive {
-                // Yield audio session cleanly so foreground VoIP voice rooms (Bigo/HelloTalk/Discord) never drop audio
+                // Yield playback gently without deactivating AVAudioSession, so iOS keeps PiP alive across app switches
                 stopSilentKeepAlive()
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             } else {
                 stopAudioEngineCapture()
                 DispatchQueue.main.async { [weak self] in

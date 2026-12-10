@@ -1228,6 +1228,7 @@ final class MainViewController: UIViewController {
 
     private func wireLogic() {
         PiPManager.shared.setupPiP(with: previewContainer, previewImageView: previewImageView)
+        SpeechManager.shared.isPiPActiveProvider = { PiPManager.shared.isPiPActive }
         NotificationCenter.default.addObserver(
             forName: .htTriggerVietnamesePttFromIntent,
             object: nil,
@@ -2454,7 +2455,9 @@ final class MainViewController: UIViewController {
         if held < 0.4 {
             isPttHandsFree = true
             pttButton.setTitle("⏹ Bấm để dịch", for: .normal)
-            SpeechManager.shared.startVietnamesePtt(autoFinishOnSilence: true)
+            pttBannerLabel.isHidden = false
+            pttBannerLabel.text = "🎙 Đang nghe Tiếng Việt (tự dịch sau 1.8s im lặng hoặc bấm lại để dịch)..."
+            SpeechManager.shared.armVietnamesePttSilenceAutoFinish()
             return
         }
         finishVietnamesePttCapture()
@@ -2472,6 +2475,8 @@ final class MainViewController: UIViewController {
         activeViPttTurnId = nil
 
         guard !viSpoken.isEmpty else {
+            pttBannerLabel.isHidden = false
+            pttBannerLabel.text = "⚠ Chưa thu được câu Tiếng Việt nào. Hãy chạm nút rồi nói rõ hơn."
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: false, spokenText: nil, translatedTarget: nil)
             return
         }

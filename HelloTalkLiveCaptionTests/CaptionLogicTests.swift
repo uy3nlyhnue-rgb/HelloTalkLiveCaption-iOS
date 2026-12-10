@@ -780,5 +780,10 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertTrue(pipVC.detectedNoticeText.contains("🇯🇵 JA"))
         XCTAssertTrue(pipVC.detectedNoticeText.contains("Tiếng Nhật"))
         XCTAssertNotNil(pipVC.renderPixelBuffer())
+
+        // 6. PTT arming helper & PiP keep-alive lifecycle safety
+        SpeechManager.shared.armVietnamesePttSilenceAutoFinish()
+        XCTAssertFalse(SpeechManager.shared.isVietnamesePttActive)
+        XCTAssertFalse(PiPManager.shared.isPiPActive)
     }
 }

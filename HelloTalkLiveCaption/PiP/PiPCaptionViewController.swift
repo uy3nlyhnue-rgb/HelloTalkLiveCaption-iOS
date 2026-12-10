@@ -1422,7 +1422,9 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     private var heartbeatTimer: DispatchSourceTimer?
 
     var hasControlTimebase: Bool { sampleView.displayLayer.controlTimebase != nil }
+    var isPiPActive: Bool { pipController?.isPictureInPictureActive ?? false }
     var isPiPAutoStartEnabled: Bool { pipController?.canStartPictureInPictureAutomaticallyFromInline ?? false }
+    private var shouldKeepPiPAlive = false
 
     var onPiPStatusChanged: ((Bool) -> Void)?
     var onPiPPlayPauseToggled: ((Bool) -> Void)?
@@ -1434,6 +1436,29 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
         contentVC.onStateUpdated = { [weak self] in
             self?.renderAndEnqueueFrame()
         }
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(handleAppWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(handleAppDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func handleAppWillResignActive() {
+        guard shouldKeepPiPAlive, let pip = pipController else { return }
+        sampleView.ensureControlTimebase()
+        if let tb = sampleView.displayLayer.controlTimebase {
+            CMTimebaseSetRate(tb, rate: 1.0)
+        }
+        renderAndEnqueueFrame()
+        pip.canStartPictureInPictureAutomaticallyFromInline = true
+        pip.invalidatePlaybackState()
+        if !pip.isPictureInPictureActive {
+            pip.startPictureInPicture()
+        }
+    }
+
+    @objc private func handleAppDidBecomeActive() {
+        guard shouldKeepPiPAlive else { return }
+        renderAndEnqueueFrame()
+        pipController?.invalidatePlaybackState()
     }
 
     func setupPiP(with hostContainer: UIView, previewImageView: UIImageView? = nil) {
@@ -1474,6 +1499,7 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     }
 
     func startPiP() {
+        shouldKeepPiPAlive = true
         sampleView.ensureControlTimebase()
         if let tb = sampleView.displayLayer.controlTimebase {
             CMTimebaseSetRate(tb, rate: 1.0)
@@ -1487,7 +1513,7 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
             pip.startPictureInPicture()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
-            guard let self = self, let p = self.pipController else { return }
+            guard let self = self, self.shouldKeepPiPAlive, let p = self.pipController else { return }
             self.renderAndEnqueueFrame()
             p.invalidatePlaybackState()
             if !p.isPictureInPictureActive {
@@ -1497,6 +1523,7 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     }
 
     func stopPiP() {
+        shouldKeepPiPAlive = false
         stopHeartbeat()
         pipController?.canStartPictureInPictureAutomaticallyFromInline = false
         guard let pip = pipController, pip.isPictureInPictureActive else { return }
