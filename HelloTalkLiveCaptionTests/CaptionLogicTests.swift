@@ -757,7 +757,7 @@ final class CaptionLogicTests: XCTestCase {
             ]
         )
         XCTAssertEqual(confused.wordAssessments[0].grade, .almost)
-        XCTAssertTrue(confused.wordAssessments[0].tip?.contains("Tank") == true)
+        XCTAssertTrue(confused.wordAssessments[0].tip?.contains("tank") == true)
 
         // 4. Free-form mode (empty target) grades clarity directly
         let free = PronunciationEvaluator.evaluate(

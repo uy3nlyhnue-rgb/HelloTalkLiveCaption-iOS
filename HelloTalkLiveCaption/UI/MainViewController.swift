@@ -1335,12 +1335,28 @@ final class MainViewController: UIViewController {
             self?.updateRouteIndicator()
         }
         SpeechManager.shared.onBroadcastStateChanged = { [weak self] active in
-            self?.updateRouteIndicator()
+            guard let self = self else { return }
+            self.updateRouteIndicator()
             if active {
-                self?.signalStatusLabel.text = "📡 Extension đã bật! Đang nối dữ liệu..."
-                self?.signalStatusLabel.textColor = HTTheme.amber
-                if self?.isRunning == false {
-                    self?.onToggleLiveTapped()
+                self.signalStatusLabel.text = "📡 Đã bật Truyền Phát! Đang tự chạy Live (PiP)..."
+                self.signalStatusLabel.textColor = HTTheme.greenLive
+
+                // Ensure input mode switches to Broadcast automatically whenever Start Broadcast is triggered
+                if SpeechManager.shared.inputMode != .broadcastInternal {
+                    UserDefaults.standard.set(AudioInputMode.broadcastInternal.rawValue, forKey: "audio_input_mode")
+                    self.audioModeSegment.selectedSegmentIndex = AudioInputMode.broadcastInternal.rawValue
+                    self.broadcastRow.isHidden = false
+                    SpeechManager.shared.setInputMode(.broadcastInternal)
+                    self.updateRouteIndicator()
+                }
+
+                if !self.isRunning {
+                    self.onToggleLiveTapped()
+                }
+                // Retry PiP start after Apple's system Broadcast modal finishes dismissing (~1.2s)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) { [weak self] in
+                    guard let self = self, self.isRunning else { return }
+                    PiPManager.shared.startPiP()
                 }
             }
         }
