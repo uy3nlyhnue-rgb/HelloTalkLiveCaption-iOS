@@ -712,4 +712,62 @@ final class CaptionLogicTests: XCTestCase {
         )
         XCTAssertGreaterThan(vc.transcriptMaxOffsetY >= 0 ? 1 : 0, 0)
     }
+
+    func testEnglishPronunciationEvaluatorScoringAndTips() {
+        // 1. Exact high-confidence match -> 100%
+        let perfect = PronunciationEvaluator.evaluate(
+            target: "How are you today?",
+            heardText: "How are you today",
+            segments: [
+                .init(word: "How", confidence: 0.94),
+                .init(word: "are", confidence: 0.91),
+                .init(word: "you", confidence: 0.95),
+                .init(word: "today", confidence: 0.89)
+            ]
+        )
+        XCTAssertEqual(perfect.scorePercent, 100)
+        XCTAssertTrue(perfect.wordAssessments.allSatisfy { $0.grade == .perfect })
+
+        // 2. Mispronounced / low-confidence / missing words produce targeted tips
+        let mixed = PronunciationEvaluator.evaluate(
+            target: "Practice natural pronunciation",
+            heardText: "Practice natural",
+            segments: [
+                .init(word: "Practice", confidence: 0.88),
+                .init(word: "natural", confidence: 0.52) // almost (slurred)
+                // "pronunciation" omitted -> wrong
+            ]
+        )
+        XCTAssertLessThan(mixed.scorePercent, 85)
+        XCTAssertEqual(mixed.wordAssessments.count, 3)
+        XCTAssertEqual(mixed.wordAssessments[0].grade, .perfect)
+        XCTAssertEqual(mixed.wordAssessments[1].grade, .almost)
+        XCTAssertEqual(mixed.wordAssessments[2].grade, .wrong)
+        XCTAssertTrue(mixed.wordAssessments[2].tip?.contains("bỏ sót") == true)
+
+        // 3. Wrong word heard as another English word flags wrong with heard word hint
+        let confused = PronunciationEvaluator.evaluate(
+            target: "Thank you very much",
+            heardText: "Tank you very much",
+            segments: [
+                .init(word: "Tank", confidence: 0.84, alternatives: ["Thank"]),
+                .init(word: "you", confidence: 0.94),
+                .init(word: "very", confidence: 0.92),
+                .init(word: "much", confidence: 0.95)
+            ]
+        )
+        XCTAssertEqual(confused.wordAssessments[0].grade, .almost)
+        XCTAssertTrue(confused.wordAssessments[0].tip?.contains("Tank") == true)
+
+        // 4. Free-form mode (empty target) grades clarity directly
+        let free = PronunciationEvaluator.evaluate(
+            target: "",
+            heardText: "Hello everyone",
+            segments: [
+                .init(word: "Hello", confidence: 0.92),
+                .init(word: "everyone", confidence: 0.87)
+            ]
+        )
+        XCTAssertEqual(free.scorePercent, 100)
+    }
 }

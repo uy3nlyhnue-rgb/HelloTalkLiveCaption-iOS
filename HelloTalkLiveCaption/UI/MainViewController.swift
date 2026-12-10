@@ -42,8 +42,11 @@ final class MainViewController: UIViewController {
         private let speakerTag: String
         private let speakerLabel: UILabel
         private let copyButton: UIButton
+        private let practiceButton: UIButton
+        private var currentEnglishText: String
         private var copyableText: String?
         private var onCopiedEnglish: ((String) -> Void)?
+        private var onPracticeEnglish: ((String) -> Void)?
         private let enTextView: UITextView?
         private let viLabel: UILabel?
         private let viFont: UIFont
@@ -57,13 +60,16 @@ final class MainViewController: UIViewController {
             sourceBadge: String,
             onWordTapTarget: Any?,
             onWordTapAction: Selector,
-            onCopiedEnglish: ((String) -> Void)? = nil
+            onCopiedEnglish: ((String) -> Void)? = nil,
+            onPracticeEnglish: ((String) -> Void)? = nil
         ) {
             self.turnId = turn.id
             self.isRightBubble = turn.speakerTag.hasSuffix("B") || turn.speakerTag.hasPrefix("Bạn")
             self.speakerTag = turn.speakerTag
+            self.currentEnglishText = turn.english
             self.copyableText = turn.copyableEnglish
             self.onCopiedEnglish = onCopiedEnglish
+            self.onPracticeEnglish = onPracticeEnglish
             self.viFont = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 15.5 : 14, weight: .medium)
             self.viColor = HTTheme.skyCyan
 
@@ -103,8 +109,19 @@ final class MainViewController: UIViewController {
             copyBtn.isHidden = (turn.copyableEnglish?.isEmpty ?? true)
             self.copyButton = copyBtn
 
+            let practiceBtn = UIButton(type: .system)
+            practiceBtn.setTitle("🎯 Đọc", for: .normal)
+            practiceBtn.setTitleColor(HTTheme.amber, for: .normal)
+            practiceBtn.titleLabel?.font = UIFont.systemFont(ofSize: 10.5, weight: .bold)
+            practiceBtn.backgroundColor = HTTheme.elevated
+            practiceBtn.layer.cornerRadius = 7
+            practiceBtn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+            practiceBtn.isHidden = turn.english.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            self.practiceButton = practiceBtn
+
             topMeta.addArrangedSubview(dot)
             topMeta.addArrangedSubview(speakerLbl)
+            topMeta.addArrangedSubview(practiceBtn)
             topMeta.addArrangedSubview(copyBtn)
             col.addArrangedSubview(topMeta)
 
@@ -148,6 +165,7 @@ final class MainViewController: UIViewController {
             self.viLabel = createdViLabel
             super.init(frame: .zero)
             copyBtn.addTarget(self, action: #selector(onCopyEnglishTapped), for: .touchUpInside)
+            practiceBtn.addTarget(self, action: #selector(onPracticeEnglishTapped), for: .touchUpInside)
 
             // Chat-bubble layout: speaker A on the left, speaker B on the right
             backgroundColor = .clear
@@ -208,7 +226,15 @@ final class MainViewController: UIViewController {
             onCopiedEnglish?(text)
         }
 
+        @objc private func onPracticeEnglishTapped() {
+            let text = currentEnglishText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return }
+            onPracticeEnglish?(text)
+        }
+
         func updateSourceAndTranslation(sourceText: String, vietnamese: String, sourceBadge: String, copyableEnglish: String? = nil, isDraft: Bool = false) {
+            currentEnglishText = sourceText
+            practiceButton.isHidden = sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             speakerLabel.text = "\(speakerTag) • \(sourceBadge)"
             if let ce = copyableEnglish {
                 copyableText = ce
@@ -357,6 +383,13 @@ final class MainViewController: UIViewController {
         b.setTitle("📚 Từ", for: .normal)
         b.setTitleColor(HTTheme.skyCyan, for: .normal)
         b.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .semibold)
+        return b
+    }()
+
+    private let pronunPracticeButton: UIButton = {
+        let b = UIButton(type: .system)
+        b.setTitle("🎯", for: .normal)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
         return b
     }()
 
@@ -759,6 +792,13 @@ final class MainViewController: UIViewController {
         return b
     }()
 
+    private let btnCheckWordPronun: UIButton = {
+        let b = UIButton(type: .system)
+        b.setTitle("🎯", for: .normal)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 15)
+        return b
+    }()
+
     private let btnSaveWord: UIButton = {
         let b = UIButton(type: .system)
         b.setTitle("★ Lưu", for: .normal)
@@ -1048,7 +1088,7 @@ final class MainViewController: UIViewController {
         wordTooltipLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         wordTooltipLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        [ccBadgeLabel, titleLabel, langButton, textTranslateButton, vocabButton, settingsButton].forEach {
+        [ccBadgeLabel, titleLabel, langButton, textTranslateButton, pronunPracticeButton, vocabButton, settingsButton].forEach {
             headerStack.addArrangedSubview($0)
         }
 
@@ -1107,7 +1147,7 @@ final class MainViewController: UIViewController {
         pipHeightLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         pipWidthSlider.widthAnchor.constraint(equalTo: pipHeightSlider.widthAnchor).isActive = true
 
-        [wordTooltipLabel, btnSpeakWord, btnSaveWord, btnCloseTooltip].forEach {
+        [wordTooltipLabel, btnSpeakWord, btnCheckWordPronun, btnSaveWord, btnCloseTooltip].forEach {
             wordTooltipBar.addArrangedSubview($0)
         }
         // Main screen keeps only the word lookup card in the dynamic stack (collapses when hidden).
@@ -1227,6 +1267,7 @@ final class MainViewController: UIViewController {
         langButton.addTarget(self, action: #selector(onLangTapped), for: .touchUpInside)
         textTranslateButton.addTarget(self, action: #selector(onQuickTextTranslateTapped), for: .touchUpInside)
         vocabButton.addTarget(self, action: #selector(onVocabTapped), for: .touchUpInside)
+        pronunPracticeButton.addTarget(self, action: #selector(onPronunPracticeHeaderTapped), for: .touchUpInside)
         apiKeyButton.addTarget(self, action: #selector(onApiKeyTapped), for: .touchUpInside)
         settingsButton.addTarget(self, action: #selector(onSettingsTapped), for: .touchUpInside)
         helpButton.addTarget(self, action: #selector(onHelpTapped), for: .touchUpInside)
@@ -1251,6 +1292,7 @@ final class MainViewController: UIViewController {
         btnClear.addTarget(self, action: #selector(onClearTapped), for: .touchUpInside)
 
         btnSpeakWord.addTarget(self, action: #selector(onSpeakWordTapped), for: .touchUpInside)
+        btnCheckWordPronun.addTarget(self, action: #selector(onCheckWordPronunTapped), for: .touchUpInside)
         btnSaveWord.addTarget(self, action: #selector(onSaveWordTapped), for: .touchUpInside)
         btnCloseTooltip.addTarget(self, action: #selector(onCloseTooltipTapped), for: .touchUpInside)
         previewImageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handlePreviewWordTap(_:))))
@@ -1755,6 +1797,27 @@ final class MainViewController: UIViewController {
         speakWordSlowly(selectedWord)
     }
 
+    @objc private func onCheckWordPronunTapped() {
+        let target = selectedWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        presentPronunciationSheet(target: target)
+    }
+
+    @objc private func onPronunPracticeHeaderTapped() {
+        let latestEn = historyTurns.last?.english ?? (currentActiveEn.isEmpty ? "How are you doing today?" : currentActiveEn)
+        presentPronunciationSheet(target: latestEn)
+    }
+
+    private func presentPronunciationSheet(target: String) {
+        let clean = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sheet = PronunciationPracticeViewController(initialTarget: clean)
+        sheet.overrideUserInterfaceStyle = overrideUserInterfaceStyle
+        if let sp = sheet.sheetPresentationController {
+            sp.detents = [.medium(), .large()]
+            sp.prefersGrabberVisible = true
+        }
+        present(sheet, animated: true)
+    }
+
     @objc private func onSaveWordTapped() {
         guard !selectedWord.isEmpty else { return }
         let meaningToSave = selectedWordPhonetic.isEmpty
@@ -1920,6 +1983,9 @@ final class MainViewController: UIViewController {
             onCopiedEnglish: { [weak self] copied in
                 self?.pttBannerLabel.isHidden = false
                 self?.pttBannerLabel.text = "📋 Đã copy: \"\(copied)\""
+            },
+            onPracticeEnglish: { [weak self] sentence in
+                self?.presentPronunciationSheet(target: sentence)
             }
         )
         cardViewsByTurnId[turn.id] = card
@@ -2023,6 +2089,9 @@ final class MainViewController: UIViewController {
                     onCopiedEnglish: { [weak self] copied in
                         self?.pttBannerLabel.isHidden = false
                         self?.pttBannerLabel.text = "📋 Đã copy: \"\(copied)\""
+                    },
+                    onPracticeEnglish: { [weak self] sentence in
+                        self?.presentPronunciationSheet(target: sentence)
                     }
                 )
                 cardViewsByTurnId[turn.id] = card
@@ -2560,6 +2629,250 @@ extension MainViewController {
 
         @objc private func styleChanged() {
             onStyleChanged?(styleSegment.selectedSegmentIndex)
+        }
+    }
+
+    fileprivate final class PronunciationPracticeViewController: UIViewController {
+        private let initialTarget: String
+        private let tts = AVSpeechSynthesizer()
+        private let targetField = UITextField()
+        private let phoneticHintLabel = UILabel()
+        private let sampleBtn = UIButton(type: .system)
+        private let micBtn = UIButton(type: .system)
+        private let heardLabel = UILabel()
+        private let scoreBadgeLabel = UILabel()
+        private let wordsResultView = UITextView()
+        private let summaryLabel = UILabel()
+        private var isRecording = false
+
+        init(initialTarget: String) {
+            self.initialTarget = initialTarget
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            if isRecording {
+                _ = SpeechManager.shared.finishEnglishPronunciationCheck()
+                isRecording = false
+            }
+            if tts.isSpeaking { tts.stopSpeaking(at: .immediate) }
+        }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.backgroundColor = HTTheme.bgPrimary
+
+            let titleLbl = UILabel()
+            titleLbl.text = "🎯 Kiểm tra phát âm Tiếng Anh"
+            titleLbl.textColor = HTTheme.textPrimary
+            titleLbl.font = UIFont.systemFont(ofSize: 19, weight: .bold)
+
+            let subLbl = UILabel()
+            subLbl.text = "Đọc câu mẫu hoặc để trống để đọc tự do — app sẽ chấm điểm từng từ:"
+            subLbl.textColor = HTTheme.textMuted
+            subLbl.font = UIFont.systemFont(ofSize: 12, weight: .medium)
+            subLbl.numberOfLines = 0
+
+            targetField.text = initialTarget
+            targetField.placeholder = "Nhập câu Tiếng Anh muốn luyện (hoặc để trống đọc tự do)..."
+            targetField.textColor = HTTheme.textPrimary
+            targetField.backgroundColor = HTTheme.surface
+            targetField.layer.cornerRadius = 10
+            targetField.layer.borderWidth = 1
+            targetField.layer.borderColor = HTTheme.border.cgColor
+            targetField.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+            targetField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+            targetField.leftViewMode = .always
+            targetField.clearButtonMode = .whileEditing
+            targetField.addTarget(self, action: #selector(onTargetChanged), for: .editingChanged)
+            targetField.heightAnchor.constraint(equalToConstant: 42).isActive = true
+
+            phoneticHintLabel.textColor = HTTheme.amber
+            phoneticHintLabel.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+            phoneticHintLabel.numberOfLines = 0
+
+            sampleBtn.setTitle("🔊 Nghe đọc mẫu chậm (0.45x)", for: .normal)
+            sampleBtn.setTitleColor(HTTheme.skyCyan, for: .normal)
+            sampleBtn.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .bold)
+            sampleBtn.backgroundColor = HTTheme.surface
+            sampleBtn.layer.cornerRadius = 10
+            sampleBtn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            sampleBtn.addTarget(self, action: #selector(onSampleTapped), for: .touchUpInside)
+
+            micBtn.setTitle("🎙 Bấm để đọc Tiếng Anh", for: .normal)
+            micBtn.setTitleColor(.white, for: .normal)
+            micBtn.titleLabel?.font = UIFont.systemFont(ofSize: 15.5, weight: .bold)
+            micBtn.backgroundColor = HTTheme.htBlue
+            micBtn.layer.cornerRadius = 22
+            micBtn.heightAnchor.constraint(equalToConstant: 48).isActive = true
+            micBtn.addTarget(self, action: #selector(onMicTapped), for: .touchUpInside)
+
+            heardLabel.text = "Máy nghe được: (bấm nút mic ở trên rồi đọc)"
+            heardLabel.textColor = HTTheme.textMuted
+            heardLabel.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+            heardLabel.numberOfLines = 0
+
+            scoreBadgeLabel.textColor = HTTheme.greenLive
+            scoreBadgeLabel.font = UIFont.systemFont(ofSize: 22, weight: .heavy)
+            scoreBadgeLabel.isHidden = true
+
+            wordsResultView.backgroundColor = HTTheme.surface
+            wordsResultView.layer.cornerRadius = 12
+            wordsResultView.layer.borderWidth = 1
+            wordsResultView.layer.borderColor = HTTheme.border.cgColor
+            wordsResultView.isEditable = false
+            wordsResultView.isScrollEnabled = true
+            wordsResultView.textContainerInset = UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+            wordsResultView.heightAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+
+            summaryLabel.textColor = HTTheme.textPrimary
+            summaryLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
+            summaryLabel.numberOfLines = 0
+
+            let stack = UIStackView(arrangedSubviews: [
+                titleLbl, subLbl, targetField, phoneticHintLabel, sampleBtn,
+                micBtn, heardLabel, scoreBadgeLabel, wordsResultView, summaryLabel
+            ])
+            stack.axis = .vertical
+            stack.spacing = 10
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(stack)
+
+            let g = view.safeAreaLayoutGuide
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: g.topAnchor, constant: 18),
+                stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+                stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+                stack.bottomAnchor.constraint(lessThanOrEqualTo: g.bottomAnchor, constant: -14)
+            ])
+
+            refreshPhoneticHint()
+            wireSpeechCallbacks()
+        }
+
+        private func refreshPhoneticHint() {
+            let txt = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if txt.isEmpty {
+                phoneticHintLabel.text = "🗣 Chế độ tự do: nói câu bất kỳ để xem máy nghe ra đúng không."
+                sampleBtn.isEnabled = false
+                sampleBtn.alpha = 0.5
+            } else {
+                let phon = PhoneticHelper.shared.pronounceEnglishSentence(txt)
+                phoneticHintLabel.text = phon.isEmpty ? "" : "🗣 Đọc: \(phon)"
+                sampleBtn.isEnabled = true
+                sampleBtn.alpha = 1.0
+            }
+        }
+
+        private func wireSpeechCallbacks() {
+            SpeechManager.shared.onEnglishCheckPartial = { [weak self] text, _ in
+                self?.heardLabel.text = "🎙 Máy đang nghe: \"\(text)\""
+            }
+            SpeechManager.shared.onEnglishCheckAutoFinish = { [weak self] text, segs in
+                self?.finishWith(text: text, segments: segs)
+            }
+            SpeechManager.shared.onEnglishCheckError = { [weak self] err in
+                guard let self = self else { return }
+                self.isRecording = false
+                self.micBtn.setTitle("🎙 Bấm để đọc Tiếng Anh", for: .normal)
+                self.micBtn.backgroundColor = HTTheme.htBlue
+                self.summaryLabel.text = "⚠ \(err)"
+                self.summaryLabel.textColor = HTTheme.coral
+            }
+        }
+
+        @objc private func onTargetChanged() {
+            refreshPhoneticHint()
+        }
+
+        @objc private func onSampleTapped() {
+            let txt = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !txt.isEmpty else { return }
+            if tts.isSpeaking { tts.stopSpeaking(at: .immediate) }
+            let utter = AVSpeechUtterance(string: txt)
+            utter.voice = AVSpeechSynthesisVoice(language: "en-US")
+            utter.rate = 0.45
+            tts.speak(utter)
+        }
+
+        @objc private func onMicTapped() {
+            view.endEditing(true)
+            if isRecording {
+                let res = SpeechManager.shared.finishEnglishPronunciationCheck()
+                finishWith(text: res.text, segments: res.segments)
+                return
+            }
+            let startNow: () -> Void = { [weak self] in
+                guard let self = self else { return }
+                if self.tts.isSpeaking { self.tts.stopSpeaking(at: .immediate) }
+                self.isRecording = true
+                self.micBtn.setTitle("⏹ Đang nghe... (bấm để chấm ngay)", for: .normal)
+                self.micBtn.backgroundColor = HTTheme.coral
+                self.heardLabel.text = "🎙 Hãy đọc to, rõ câu Tiếng Anh..."
+                self.scoreBadgeLabel.isHidden = true
+                self.summaryLabel.text = ""
+                SpeechManager.shared.startEnglishPronunciationCheck()
+            }
+            if SpeechManager.shared.hasSpeechAndMicPermission {
+                startNow()
+            } else {
+                SpeechManager.shared.requestPermissions { [weak self] granted in
+                    if granted {
+                        startNow()
+                    } else {
+                        self?.summaryLabel.text = "⚠ Hãy cấp quyền Microphone & Speech trong Cài đặt iPhone."
+                        self?.summaryLabel.textColor = HTTheme.coral
+                    }
+                }
+            }
+        }
+
+        private func finishWith(text: String, segments: [PronunciationEvaluator.SpokenWordSegment]) {
+            isRecording = false
+            micBtn.setTitle("🎙 Đọc lại lần nữa", for: .normal)
+            micBtn.backgroundColor = HTTheme.htBlue
+            heardLabel.text = text.isEmpty ? "Máy nghe được: (im lặng)" : "Máy nghe được: \"\(text)\""
+
+            let target = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let report = PronunciationEvaluator.evaluate(target: target, heardText: text, segments: segments)
+
+            scoreBadgeLabel.isHidden = false
+            scoreBadgeLabel.text = "Điểm phát âm: \(report.scorePercent)%"
+            scoreBadgeLabel.textColor = report.scorePercent >= 85 ? HTTheme.greenLive : (report.scorePercent >= 60 ? HTTheme.amber : HTTheme.coral)
+
+            let attr = NSMutableAttributedString()
+            for (idx, w) in report.wordAssessments.enumerated() {
+                if idx > 0 { attr.append(NSAttributedString(string: "   ")) }
+                let color: UIColor
+                let prefix: String
+                switch w.grade {
+                case .perfect:
+                    color = HTTheme.greenLive
+                    prefix = "✅"
+                case .almost:
+                    color = HTTheme.amber
+                    prefix = "🟡"
+                case .wrong:
+                    color = HTTheme.coral
+                    prefix = "❌"
+                }
+                let itemStr = w.tip.map { "\(prefix)\(w.targetWord) (\($0))" } ?? "\(prefix)\(w.targetWord)"
+                attr.append(NSAttributedString(
+                    string: itemStr,
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 14, weight: .semibold),
+                        .foregroundColor: color
+                    ]
+                ))
+            }
+            wordsResultView.attributedText = attr
+            summaryLabel.text = report.summaryVi
+            summaryLabel.textColor = HTTheme.textPrimary
         }
     }
 }

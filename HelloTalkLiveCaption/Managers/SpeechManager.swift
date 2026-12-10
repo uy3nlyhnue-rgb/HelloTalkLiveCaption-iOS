@@ -153,6 +153,7 @@ final class SpeechManager: NSObject {
 
     private var sourceRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let viRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "vi-VN"))
+    private let enPracticeRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
 
     private let audioEngine = AVAudioEngine()
     private var activeRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -189,6 +190,12 @@ final class SpeechManager: NSObject {
     private(set) var isPaused = false
     private(set) var isVietnamesePttActive = false
     private var pttStandaloneCapture = false
+    private(set) var isEnglishCheckActive = false
+    private var enCheckStandaloneCapture = false
+    private var latestEnCheckText = ""
+    private var latestEnCheckSegments: [PronunciationEvaluator.SpokenWordSegment] = []
+    private var enCheckAutoFinishWorkItem: DispatchWorkItem?
+    private var enCheckMaxTimeoutWorkItem: DispatchWorkItem?
     private(set) var isBroadcastRunning = false
     private(set) var broadcastPacketsReceived: Int = 0
 
@@ -230,6 +237,9 @@ final class SpeechManager: NSObject {
     var onVietnamesePttPartial: ((String) -> Void)?
     var onVietnamesePttAutoFinish: (() -> Void)?
     var onVietnamesePttError: ((String) -> Void)?
+    var onEnglishCheckPartial: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
+    var onEnglishCheckAutoFinish: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
+    var onEnglishCheckError: ((String) -> Void)?
     var onBroadcastStateChanged: ((Bool) -> Void)?
     var onBroadcastDiagnostic: ((String) -> Void)?
     var onRouteChanged: ((String) -> Void)?
@@ -663,6 +673,188 @@ final class SpeechManager: NSObject {
         }
         pttAutoFinishWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: item)
+    }
+
+    // MARK: - English Pronunciation Check Capture
+
+    func startEnglishPronunciationCheck() {
+        cancelEnCheckTimers()
+        clearPreRollBuffer()
+        latestEnCheckText = ""
+        latestEnCheckSegments = []
+        isEnglishCheckActive = true
+        enCheckStandaloneCapture = !isListening
+        probeTasks.forEach { $0.cancel() }
+        probeTasks.removeAll()
+        isProbeRunning = false
+
+        if enCheckStandaloneCapture || inputMode == .broadcastInternal {
+            if !enCheckStandaloneCapture && inputMode == .broadcastInternal {
+                stopBroadcastReceivers()
+            }
+            do {
+                try configureAudioSession(forVietnamesePtt: true)
+                try startAudioEngineCapture()
+            } catch {
+                isEnglishCheckActive = false
+                let wasRoom = !enCheckStandaloneCapture
+                enCheckStandaloneCapture = false
+                if wasRoom && inputMode == .broadcastInternal {
+                    try? configureAudioSession(forVietnamesePtt: false)
+                    startBroadcastReceivers()
+                    beginRecognitionTask(forVietnamese: false)
+                }
+                DispatchQueue.main.async { [weak self] in
+                    self?.onEnglishCheckError?("Không mở được Mic: \(error.localizedDescription)")
+                }
+                return
+            }
+        } else {
+            do {
+                try configureAudioSession(forVietnamesePtt: true)
+                if !audioEngine.isRunning || inputMode == .bluetoothHfpMic {
+                    try startAudioEngineCapture()
+                }
+            } catch {
+                isEnglishCheckActive = false
+                DispatchQueue.main.async { [weak self] in
+                    self?.onEnglishCheckError?("Không mở được Mic: \(error.localizedDescription)")
+                }
+                return
+            }
+        }
+
+        beginEnglishPronunciationTask()
+        let maxItem = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isEnglishCheckActive else { return }
+            let res = self.finishEnglishPronunciationCheck()
+            self.onEnglishCheckAutoFinish?(res.text, res.segments)
+        }
+        enCheckMaxTimeoutWorkItem = maxItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 12.0, execute: maxItem)
+    }
+
+    @discardableResult
+    func finishEnglishPronunciationCheck() -> (text: String, segments: [PronunciationEvaluator.SpokenWordSegment]) {
+        cancelEnCheckTimers()
+        clearPreRollBuffer()
+        let capturedText = latestEnCheckText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let capturedSegs = latestEnCheckSegments
+        latestEnCheckText = ""
+        latestEnCheckSegments = []
+        let wasStandalone = enCheckStandaloneCapture
+        enCheckStandaloneCapture = false
+        isEnglishCheckActive = false
+
+        if wasStandalone && !isListening {
+            audioLock.lock()
+            taskGeneration &+= 1
+            activeTask?.cancel()
+            activeTask = nil
+            activeRequest?.endAudio()
+            activeRequest = nil
+            audioLock.unlock()
+            stopAudioEngineCapture()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } else if isListening {
+            if inputMode == .broadcastInternal {
+                stopAudioEngineCapture()
+                try? configureAudioSession(forVietnamesePtt: false)
+                startBroadcastReceivers()
+            } else {
+                try? configureAudioSession(forVietnamesePtt: false)
+            }
+            beginRecognitionTask(forVietnamese: false)
+        }
+        return (capturedText, capturedSegs)
+    }
+
+    private func cancelEnCheckTimers() {
+        enCheckAutoFinishWorkItem?.cancel()
+        enCheckAutoFinishWorkItem = nil
+        enCheckMaxTimeoutWorkItem?.cancel()
+        enCheckMaxTimeoutWorkItem = nil
+    }
+
+    private func scheduleEnCheckSilenceAutoFinish() {
+        guard enCheckMaxTimeoutWorkItem != nil else { return }
+        enCheckAutoFinishWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isEnglishCheckActive else { return }
+            let res = self.finishEnglishPronunciationCheck()
+            self.onEnglishCheckAutoFinish?(res.text, res.segments)
+        }
+        enCheckAutoFinishWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: item)
+    }
+
+    private func beginEnglishPronunciationTask() {
+        restartWorkItem?.cancel()
+        audioLock.lock()
+        taskGeneration &+= 1
+        let myGeneration = taskGeneration
+        let oldTask = activeTask
+        let oldReq = activeRequest
+        activeTask = nil
+        activeRequest = nil
+
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        req.requiresOnDeviceRecognition = false
+        req.taskHint = .dictation
+        activeRequest = req
+        audioLock.unlock()
+
+        oldReq?.endAudio()
+        oldTask?.cancel()
+
+        let newTask = enPracticeRecognizer?.recognitionTask(with: req) { [weak self] result, error in
+            guard let self = self, self.isEnglishCheckActive else { return }
+            self.audioLock.lock()
+            let isCurrentGen = (self.taskGeneration == myGeneration)
+            self.audioLock.unlock()
+            guard isCurrentGen else { return }
+
+            if let res = result {
+                let text = res.bestTranscription.formattedString
+                let segs = res.bestTranscription.segments.map {
+                    PronunciationEvaluator.SpokenWordSegment(
+                        word: $0.substring,
+                        confidence: Double($0.confidence),
+                        alternatives: $0.alternativeSubstrings
+                    )
+                }
+                self.latestEnCheckText = text
+                self.latestEnCheckSegments = segs
+                DispatchQueue.main.async {
+                    self.onEnglishCheckPartial?(text, segs)
+                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.scheduleEnCheckSilenceAutoFinish()
+                    }
+                }
+                if res.isFinal {
+                    DispatchQueue.main.async {
+                        guard self.isEnglishCheckActive else { return }
+                        let finalRes = self.finishEnglishPronunciationCheck()
+                        self.onEnglishCheckAutoFinish?(finalRes.text, finalRes.segments)
+                    }
+                }
+            } else if error != nil && self.latestEnCheckText.isEmpty {
+                DispatchQueue.main.async {
+                    guard self.isEnglishCheckActive else { return }
+                    _ = self.finishEnglishPronunciationCheck()
+                    self.onEnglishCheckError?("Chưa nhận được giọng Tiếng Anh, hãy thử đọc lại rõ hơn.")
+                }
+            }
+        }
+
+        audioLock.lock()
+        if taskGeneration == myGeneration {
+            activeTask = newTask
+        } else {
+            newTask?.cancel()
+        }
+        audioLock.unlock()
     }
 
     // MARK: - AVAudioSession Configuration
