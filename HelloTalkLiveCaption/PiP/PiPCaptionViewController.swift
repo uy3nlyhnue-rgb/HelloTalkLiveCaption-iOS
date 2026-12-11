@@ -1457,6 +1457,10 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
 
     @objc private func handleAppDidBecomeActive() {
         guard shouldKeepPiPAlive else { return }
+        sampleView.ensureControlTimebase()
+        if let tb = sampleView.displayLayer.controlTimebase {
+            CMTimebaseSetRate(tb, rate: isPiPPlayingState ? 1.0 : 0.0)
+        }
         renderAndEnqueueFrame()
         pipController?.invalidatePlaybackState()
     }

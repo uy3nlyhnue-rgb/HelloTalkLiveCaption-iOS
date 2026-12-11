@@ -1,9 +1,11 @@
-# Project Handoff
-- **Mục tiêu (Goal):** Phát hành `v1.2.5-ios` sửa triệt để lỗi PiP che chữ/khoảng đen, sửa lỗi TCP header, và thêm Nói Việt → Anh tự động dịch sau `1.8s` im lặng trên PiP kèm cách phát âm dễ đọc.
+# Project Handoff - HelloTalkLiveCaptionIOS
+- **Mục tiêu (Goal):** Xây dựng & hoàn thiện app Live Caption PiP đa năng trên iOS (`HelloTalkLiveCaptionIOS`, repo `uy3nlyhnue-rgb/HelloTalkLiveCaption-iOS`, nhánh `main`) cho iPhone 14 Plus + tai nghe Soundcore R50i NC, hỗ trợ dịch đa ngôn ngữ, Nói Việt → Anh, luyện phát âm tiếng Anh và giữ PiP ổn định trên mọi app.
 - **Trạng thái & Thay đổi (Status & Changes):**
-  - Đã đóng gói & phát hành GitHub Release **`v1.2.5-ios`** (Workflow Run `46921367824`, commit `3a163d3`).
-  - Đã tải `HelloTalkLiveCaption.ipa` (`249,001` bytes) về [HelloTalkLiveCaption.ipa](file:///E:/Downloads/HelloTalkLiveCaption.ipa).
-  - Đã pass `14/14` Unit Tests trên Simulator + `Verify Unsigned iOS Device Build`.
+  - Đã hoàn tất `v1.2.31-ios` (phối hợp phân tích từ Gemini Pro Web & đối chiếu codebase trong `docs/PIP_BLUETOOTH_NEXT_STEPS.md`):
+    - `SpeechManager.swift`: Thêm `applyAudioSessionIfNeeded` tránh gọi `setCategory`/`setPreferredInput` trùng lặp gây khựng Bluetooth A2DP; debounce `0.12s` (`routeReconfigureWorkItem`) trong `handleRouteChange`; đưa `handleAudioInterruption` lên main queue và kiểm tra `.shouldResume`.
+    - `PiPCaptionViewController.swift`: Khôi phục `ensureControlTimebase()` và `CMTimebaseSetRate` trong `handleAppDidBecomeActive()`.
+  - Đã thiết lập & kiểm thử thành công cầu nối `E:\CaiPM\GeminiClient\ask_gemini_web.py` (`--new-chat`, `--timeout 240`, giữ sạch code block, chờ ổn định nội dung) với tài khoản **Nguyễn Uyển** (`uy3nly.hnue@gmail.com`).
+- **Quyết định quan trọng (Key Decisions):**
+  - Giữ các bản rollback ổn định: `stable/v1.2.15-ios` (`E:\Downloads\HelloTalkLiveCaption-v1.2.15-ios.ipa`) và `stable/v1.2.7-ios`.
 - **Bước tiếp theo (Next Steps):**
-  1. Kéo `E:\Downloads\HelloTalkLiveCaption.ipa` vào **Sideloadly** để cài lên iPhone 14 Plus.
-  2. Trên màn hình HelloTalk: chạm **`↻15`** trên PiP để nói Việt (ngừng `1.8s` tự dịch hoặc chạm lần 2) → đọc **`💬 ĐỌC:`** kèm **`🗣 Đọc:`** phiên âm tiếng Việt (bật **`🔊 Mẫu`** trong app nếu muốn tự đọc nhỏ vào tai nghe).
+  - Chờ GitHub Actions build & test `v1.2.31-ios` trên `main`, tải `.ipa` mới về cài qua Sideloadly để kiểm tra trên iPhone 14 Plus + Soundcore R50i NC.

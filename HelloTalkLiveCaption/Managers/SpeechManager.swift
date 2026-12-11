@@ -191,6 +191,7 @@ final class SpeechManager: NSObject {
     private(set) var isPaused = false
     private var isSessionInterrupted = false
     private var suppressRouteReconfigureUntil: Date = .distantPast
+    private var routeReconfigureWorkItem: DispatchWorkItem?
     private(set) var isVietnamesePttActive = false
     private var pttStandaloneCapture = false
     private(set) var isEnglishCheckActive = false
@@ -892,30 +893,52 @@ final class SpeechManager: NSObject {
         switch effectiveMode {
         case .broadcastInternal:
             // Pure .playback + .mixWithOthers keeps Soundcore R50i NC in full HD A2DP Stereo
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try applyAudioSessionIfNeeded(
+                session: session,
+                category: .playback,
+                mode: .default,
+                options: [.mixWithOthers],
+                preferredPort: nil
+            )
 
         case .speakerA2DP:
-            try session.setCategory(.playAndRecord, mode: .default, options: [
-                .mixWithOthers,
-                .defaultToSpeaker,
-                .allowBluetoothA2DP
-            ])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-            if let builtInMic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
-                try? session.setPreferredInput(builtInMic)
-            }
+            let builtInMic = session.availableInputs?.first(where: { $0.portType == .builtInMic })
+            try applyAudioSessionIfNeeded(
+                session: session,
+                category: .playAndRecord,
+                mode: .default,
+                options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP],
+                preferredPort: builtInMic
+            )
 
         case .bluetoothHfpMic:
-            try session.setCategory(.playAndRecord, mode: .voiceChat, options: [
-                .mixWithOthers,
-                .allowBluetooth,
-                .allowBluetoothA2DP
-            ])
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-            if let btInput = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) ?? session.availableInputs?.first {
-                try? session.setPreferredInput(btInput)
-            }
+            let btInput = session.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) ?? session.availableInputs?.first
+            try applyAudioSessionIfNeeded(
+                session: session,
+                category: .playAndRecord,
+                mode: .voiceChat,
+                options: [.mixWithOthers, .allowBluetooth, .allowBluetoothA2DP],
+                preferredPort: btInput
+            )
+        }
+    }
+
+    private func applyAudioSessionIfNeeded(
+        session: AVAudioSession,
+        category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode,
+        options: AVAudioSession.CategoryOptions,
+        preferredPort: AVAudioSessionPortDescription?
+    ) throws {
+        let needsCategoryUpdate = session.category != category ||
+            session.mode != mode ||
+            session.categoryOptions != options
+        if needsCategoryUpdate {
+            try session.setCategory(category, mode: mode, options: options)
+        }
+        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        if let port = preferredPort, session.currentRoute.inputs.first?.uid != port.uid {
+            try? session.setPreferredInput(port)
         }
     }
 
@@ -1709,9 +1732,16 @@ final class SpeechManager: NSObject {
             if self.inputMode == .broadcastInternal && !self.isVietnamesePttActive {
                 // Passive VoIP coexistence: avoid grabbing AVAudioSession during HelloTalk Bluetooth handshakes
                 return
-            } else {
+            }
+            // Debounce rapid consecutive route changes (lock/unlock, app switch, BT handshake)
+            self.routeReconfigureWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self, self.isListening else { return }
+                if Date() < self.suppressRouteReconfigureUntil { return }
                 self.reconfigureMicCaptureWithRetry(allowRetry: true)
             }
+            self.routeReconfigureWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
         }
     }
 
@@ -1746,27 +1776,31 @@ final class SpeechManager: NSObject {
         guard let info = notification.userInfo,
               let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+        let optRaw = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+        let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optRaw).contains(.shouldResume)
 
-        if type == .began && isListening {
-            isSessionInterrupted = true
-            if inputMode == .broadcastInternal && !isVietnamesePttActive {
-                // Yield playback gently without deactivating AVAudioSession, so iOS keeps PiP alive across app switches
-                stopSilentKeepAlive()
-            } else {
-                stopAudioEngineCapture()
-                DispatchQueue.main.async { [weak self] in
-                    self?.onError?("Phòng Voice đang dùng Mic VoIP nên app tạm nhường âm thanh (tránh mất tiếng phòng). Hãy dùng 'Nội Bộ Mọi App' hoặc nghe không bật Mic!")
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isListening else { return }
+            if type == .began {
+                self.isSessionInterrupted = true
+                if self.inputMode == .broadcastInternal && !self.isVietnamesePttActive {
+                    // Yield playback gently without deactivating AVAudioSession, so iOS keeps PiP alive across app switches
+                    self.stopSilentKeepAlive()
+                } else {
+                    self.stopAudioEngineCapture()
+                    self.onError?("Phòng Voice đang dùng Mic VoIP nên app tạm nhường âm thanh (tránh mất tiếng phòng). Hãy dùng 'Nội Bộ Mọi App' hoặc nghe không bật Mic!")
                 }
+            } else if type == .ended {
+                self.isSessionInterrupted = false
+                guard shouldResume || (self.inputMode == .broadcastInternal && !self.isVietnamesePttActive) else { return }
+                try? self.configureAudioSession(forVietnamesePtt: self.isVietnamesePttActive)
+                if self.inputMode == .broadcastInternal && !self.isVietnamesePttActive {
+                    self.startSilentKeepAlive()
+                } else {
+                    try? self.startAudioEngineCapture()
+                }
+                self.beginRecognitionTask(forVietnamese: self.isVietnamesePttActive)
             }
-        } else if type == .ended && isListening {
-            isSessionInterrupted = false
-            try? configureAudioSession(forVietnamesePtt: isVietnamesePttActive)
-            if inputMode == .broadcastInternal && !isVietnamesePttActive {
-                startSilentKeepAlive()
-            } else {
-                try? startAudioEngineCapture()
-            }
-            beginRecognitionTask(forVietnamese: isVietnamesePttActive)
         }
     }
 
