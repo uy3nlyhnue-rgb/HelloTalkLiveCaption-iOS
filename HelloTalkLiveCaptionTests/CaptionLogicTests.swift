@@ -786,4 +786,32 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertFalse(SpeechManager.shared.isVietnamesePttActive)
         XCTAssertFalse(PiPManager.shared.isPiPActive)
     }
+
+    func testMyMemoryQuotaWarningFilteredAndLingvaParser() {
+        let warningJson = """
+        {"responseData":{"translatedText":"MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY. NEXT AVAILABLE IN  24 HOURS 00 MINUTES 00 SECONDS VISIT HTTPS://MYMEMORY.TRANSLATED.NET/DOC/USAGELIMITS.PHP TO TRANSLATE MORE"},"quotaFinished":true,"responseStatus":429}
+        """.data(using: .utf8)!
+        let parsedWarn = TranslationManager.parseMyMemoryResponse(warningJson)
+        XCTAssertNil(parsedWarn.translated)
+        XCTAssertTrue(parsedWarn.quotaExhausted)
+
+        let warningTextOnlyJson = """
+        {"responseData":{"translatedText":"MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY."},"responseStatus":200}
+        """.data(using: .utf8)!
+        let parsedTextWarn = TranslationManager.parseMyMemoryResponse(warningTextOnlyJson)
+        XCTAssertNil(parsedTextWarn.translated)
+        XCTAssertTrue(parsedTextWarn.quotaExhausted)
+
+        let validMyMemoryJson = """
+        {"responseData":{"translatedText":"Xin chào bạn"},"quotaFinished":false,"responseStatus":200}
+        """.data(using: .utf8)!
+        let parsedOk = TranslationManager.parseMyMemoryResponse(validMyMemoryJson)
+        XCTAssertEqual(parsedOk.translated, "Xin chào bạn")
+        XCTAssertFalse(parsedOk.quotaExhausted)
+
+        let lingvaJson = """
+        {"translation":"Trông anh ấy trẻ con quá trời luôn."}
+        """.data(using: .utf8)!
+        XCTAssertEqual(TranslationManager.parseLingvaResponse(lingvaJson), "Trông anh ấy trẻ con quá trời luôn.")
+    }
 }

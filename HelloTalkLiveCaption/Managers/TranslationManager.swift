@@ -9,6 +9,7 @@ final class TranslationManager {
     private var debounceWorkItem: DispatchWorkItem?
     private var viToTargetDebounceWorkItem: DispatchWorkItem?
     private let session: URLSession
+    private var myMemoryQuotaExhaustedUntil: CFAbsoluteTime = 0
     private(set) var sourceLanguage: SourceLanguage = .english
 
     func setSourceLanguage(_ lang: SourceLanguage) {
@@ -436,6 +437,12 @@ final class TranslationManager {
         }
     }
 
+    private static let googleTranslateMirrors: [(baseUrl: String, client: String)] = [
+        ("https://translate.googleapis.com/translate_a/single", "gtx"),
+        ("https://translate.google.com/translate_a/single", "gtx"),
+        ("https://clients5.google.com/translate_a/single", "gtx")
+    ]
+
     private func queryGoogleNMTFull(
         text: String,
         from sl: String,
@@ -446,22 +453,33 @@ final class TranslationManager {
         attempt: Int = 0,
         completion: @escaping (String, String?, String?) -> Void
     ) {
-        var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single")
+        let mirrors = Self.googleTranslateMirrors
+        guard attempt < mirrors.count else {
+            runTranslationFallbackChain(text: text, from: sl, to: tl, cacheKey: cacheKey, completion: completion)
+            return
+        }
+        let endpoint = mirrors[attempt]
+        var comps = URLComponents(string: endpoint.baseUrl)
         comps?.queryItems = [
-            URLQueryItem(name: "client", value: "gtx"),
+            URLQueryItem(name: "client", value: endpoint.client),
             URLQueryItem(name: "sl", value: sl),
             URLQueryItem(name: "tl", value: tl),
             URLQueryItem(name: "dt", value: "t"),
             URLQueryItem(name: "dt", value: "rm"),
             URLQueryItem(name: "q", value: text)
         ]
-        guard let url = comps?.url else { return }
+        guard let url = comps?.url else {
+            queryGoogleNMTFull(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: romCacheKey, preferSourceTranslit: preferSourceTranslit, attempt: attempt + 1, completion: completion)
+            return
+        }
 
         var req = URLRequest(url: url)
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
 
-        session.dataTask(with: req) { [weak self] data, _, err in
-            if let data = data, err == nil,
+        session.dataTask(with: req) { [weak self] data, response, err in
+            let statusOk = (response as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? true
+            if statusOk,
+               let data = data, err == nil,
                let parsed = Self.parseGoogleSingleResponse(data, preferSourceTranslit: preferSourceTranslit) {
                 if let ck = cacheKey {
                     self?.cache.setObject(parsed.translated as NSString, forKey: ck as NSString)
@@ -475,16 +493,153 @@ final class TranslationManager {
                 return
             }
 
-            if attempt == 0 {
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                    self?.queryGoogleNMTFull(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: romCacheKey, preferSourceTranslit: preferSourceTranslit, attempt: 1, completion: completion)
-                }
-            } else if sl != "auto" {
-                self?.queryMyMemoryFallback(text: text, from: sl, to: tl, cacheKey: cacheKey) { translated, rm in
-                    completion(translated, rm, nil)
-                }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.queryGoogleNMTFull(
+                    text: text,
+                    from: sl,
+                    to: tl,
+                    cacheKey: cacheKey,
+                    romCacheKey: romCacheKey,
+                    preferSourceTranslit: preferSourceTranslit,
+                    attempt: attempt + 1,
+                    completion: completion
+                )
             }
         }.resume()
+    }
+
+    private func runTranslationFallbackChain(
+        text: String,
+        from sl: String,
+        to tl: String,
+        cacheKey: String?,
+        completion: @escaping (String, String?, String?) -> Void
+    ) {
+        let finishWithTranslation: (String) -> Void = { [weak self] translated in
+            if let ck = cacheKey {
+                self?.cache.setObject(translated as NSString, forKey: ck as NSString)
+            }
+            DispatchQueue.main.async {
+                completion(translated, nil, nil)
+            }
+        }
+
+        let tryMyMemoryIfAvailable: () -> Void = { [weak self] in
+            guard let self = self,
+                  sl != "auto",
+                  CFAbsoluteTimeGetCurrent() >= self.myMemoryQuotaExhaustedUntil else { return }
+            self.queryMyMemoryFallback(text: text, from: sl, to: tl, cacheKey: cacheKey) { translated, rm in
+                completion(translated, rm, nil)
+            }
+        }
+
+        let tryGeminiOrMyMemory: () -> Void = { [weak self] in
+            let key = (UserDefaults.standard.string(forKey: "gemini_api_key") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if key.count > 15 {
+                self?.queryGeminiDirectFallback(text: text, targetCode: tl, apiKey: key) { translated in
+                    if let t = translated {
+                        finishWithTranslation(t)
+                    } else {
+                        tryMyMemoryIfAvailable()
+                    }
+                }
+            } else {
+                tryMyMemoryIfAvailable()
+            }
+        }
+
+        queryLingvaFallback(text: text, from: sl, to: tl) { translated in
+            if let t = translated {
+                finishWithTranslation(t)
+            } else {
+                tryGeminiOrMyMemory()
+            }
+        }
+    }
+
+    static func parseLingvaResponse(_ data: Data) -> String? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = root["translation"] as? String else { return nil }
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? nil : clean
+    }
+
+    private func queryLingvaFallback(text: String, from sl: String, to tl: String, completion: @escaping (String?) -> Void) {
+        guard let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://lingva.ml/api/v1/\(sl)/\(tl)/\(encoded)") else {
+            completion(nil)
+            return
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 3.0
+        session.dataTask(with: req) { data, response, err in
+            guard let data = data, err == nil,
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  let translated = Self.parseLingvaResponse(data) else {
+                completion(nil)
+                return
+            }
+            completion(translated)
+        }.resume()
+    }
+
+    private func queryGeminiDirectFallback(text: String, targetCode: String, apiKey: String, completion: @escaping (String?) -> Void) {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(apiKey)") else {
+            completion(nil)
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4.0
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let targetName = (targetCode == "vi") ? "tiếng Việt" : targetCode
+        let prompt = "Dịch ngắn gọn, tự nhiên câu sau sang \(targetName). Chỉ trả về đúng bản dịch, không giải thích:\n\(text)"
+        let body: [String: Any] = ["contents": [["parts": [["text": prompt]]]]]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        session.dataTask(with: req) { data, response, err in
+            guard let data = data, err == nil,
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let candidates = root["candidates"] as? [[String: Any]],
+                  let content = candidates.first?["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]],
+                  let raw = parts.first?["text"] as? String else {
+                completion(nil)
+                return
+            }
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'"))
+            completion(clean.isEmpty ? nil : clean)
+        }.resume()
+    }
+
+    /// Parses MyMemory JSON and rejects daily-quota warning payloads so they are never cached or displayed.
+    static func parseMyMemoryResponse(_ data: Data) -> (translated: String?, quotaExhausted: Bool) {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (nil, false)
+        }
+        if let quotaFinished = root["quotaFinished"] as? Bool, quotaFinished {
+            return (nil, true)
+        }
+        if let status = root["responseStatus"] as? Int, status != 200 {
+            return (nil, status == 429)
+        }
+        if let statusStr = root["responseStatus"] as? String, statusStr != "200" {
+            return (nil, statusStr == "429")
+        }
+        guard let resp = root["responseData"] as? [String: Any],
+              let translated = resp["translatedText"] as? String else {
+            return (nil, false)
+        }
+        let cleanOut = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanOut.isEmpty else { return (nil, false) }
+        let upper = cleanOut.uppercased()
+        if upper.contains("MYMEMORY WARNING") ||
+           upper.contains("USAGELIMITS.PHP") ||
+           upper.contains("AVAILABLE FREE TRANSLATIONS") {
+            return (nil, true)
+        }
+        return (cleanOut, false)
     }
 
     private func queryMyMemoryFallback(text: String, from sl: String, to tl: String, cacheKey: String?, completion: @escaping (String, String?) -> Void) {
@@ -495,12 +650,13 @@ final class TranslationManager {
         ]
         guard let url = comps?.url else { return }
         session.dataTask(with: url) { [weak self] data, _, err in
-            guard let data = data, err == nil,
-                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let resp = root["responseData"] as? [String: Any],
-                  let translated = resp["translatedText"] as? String else { return }
-            let cleanOut = translated.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cleanOut.isEmpty else { return }
+            guard let data = data, err == nil else { return }
+            let parsed = Self.parseMyMemoryResponse(data)
+            if parsed.quotaExhausted {
+                self?.myMemoryQuotaExhaustedUntil = CFAbsoluteTimeGetCurrent() + 1800
+                return
+            }
+            guard let cleanOut = parsed.translated else { return }
             if let ck = cacheKey {
                 self?.cache.setObject(cleanOut as NSString, forKey: ck as NSString)
             }
