@@ -287,6 +287,7 @@ final class MainViewController: UIViewController {
     private var isPipCenterVietnamesePtt = true
     private var isShowPipQuickReply = true
     private var isAutoCopyViToEn = false
+    private var isAutoMuteRoomOnViPtt = true
     private var activeViPttTurnId: UUID?
     private var latestViPttSpokenText = ""
     private var themeIndex = 0
@@ -607,6 +608,30 @@ final class MainViewController: UIViewController {
     private let autoCopyLabel: UILabel = {
         let l = UILabel()
         l.text = "📋 Tự copy tiếng Anh khi nói Việt"
+        l.textColor = HTTheme.textPrimary
+        l.font = UIFont.systemFont(ofSize: 13.5, weight: .medium)
+        return l
+    }()
+
+    private let autoMuteRoomSwitch: UISwitch = {
+        let sw = UISwitch()
+        sw.isOn = true
+        sw.onTintColor = HTTheme.greenLive
+        return sw
+    }()
+
+    private let autoMuteRoomRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 8
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let autoMuteRoomLabel: UILabel = {
+        let l = UILabel()
+        l.text = "🔇 Tự ngắt mic phòng khi Nói Việt"
         l.textColor = HTTheme.textPrimary
         l.font = UIFont.systemFont(ofSize: 13.5, weight: .medium)
         return l
@@ -951,6 +976,7 @@ final class MainViewController: UIViewController {
             (nil, pipOpacityPresets),
             ("Gợi ý trả lời nhanh", pipQuickReplyRow),
             (nil, autoCopyRow),
+            (nil, autoMuteRoomRow),
             (nil, quickReplyScroll),
             ("Khác (Gemini Key / Hướng dẫn)", linksRow)
         ]
@@ -1042,6 +1068,9 @@ final class MainViewController: UIViewController {
         PiPManager.shared.contentVC.setQuickReplyVisible(isShowPipQuickReply)
         isAutoCopyViToEn = ud.bool(forKey: "auto_copy_vi_to_en")
         autoCopySwitch.isOn = isAutoCopyViToEn
+        isAutoMuteRoomOnViPtt = ud.object(forKey: "auto_mute_room_on_vi_ptt") as? Bool ?? true
+        autoMuteRoomSwitch.isOn = isAutoMuteRoomOnViPtt
+        SpeechManager.shared.autoMuteRoomOnVietnamesePtt = isAutoMuteRoomOnViPtt
 
         let savedLang: SourceLanguage
         if !ud.bool(forKey: "did_migrate_auto_v1223") {
@@ -1127,6 +1156,8 @@ final class MainViewController: UIViewController {
         pipQuickReplyRow.addArrangedSubview(pipQuickReplySwitch)
         autoCopyRow.addArrangedSubview(autoCopyLabel)
         autoCopyRow.addArrangedSubview(autoCopySwitch)
+        autoMuteRoomRow.addArrangedSubview(autoMuteRoomLabel)
+        autoMuteRoomRow.addArrangedSubview(autoMuteRoomSwitch)
 
         [btnTheme, btnFilter, btnAutoSpeak, btnPipAction, btnPause, btnCopyAll, btnClear].forEach {
             controlStrip.addArrangedSubview($0)
@@ -1288,6 +1319,7 @@ final class MainViewController: UIViewController {
         btnPipAction.addTarget(self, action: #selector(onPipActionToggleTapped), for: .touchUpInside)
         pipQuickReplySwitch.addTarget(self, action: #selector(onPipQuickReplySwitchChanged), for: .valueChanged)
         autoCopySwitch.addTarget(self, action: #selector(onAutoCopySwitchChanged), for: .valueChanged)
+        autoMuteRoomSwitch.addTarget(self, action: #selector(onAutoMuteRoomSwitchChanged), for: .valueChanged)
         btnPause.addTarget(self, action: #selector(onPauseTapped), for: .touchUpInside)
         btnCopyAll.addTarget(self, action: #selector(onCopyAllTapped), for: .touchUpInside)
         btnClear.addTarget(self, action: #selector(onClearTapped), for: .touchUpInside)
@@ -1439,6 +1471,11 @@ final class MainViewController: UIViewController {
                 phoneticGuide: "Chạm ⤢ góc PiP để nói nhanh hoặc bật Loa ngoài"
             )
             PiPManager.shared.setPlayingState(true, updateBannerPaused: false)
+        }
+        SpeechManager.shared.onVietnamesePttRoomIsolationFallback = { [weak self] note in
+            guard let self = self else { return }
+            self.pttBannerLabel.isHidden = false
+            self.pttBannerLabel.text = note
         }
         SpeechManager.shared.onError = { [weak self] err in
             self?.pttBannerLabel.isHidden = false
@@ -1712,6 +1749,12 @@ final class MainViewController: UIViewController {
     @objc private func onAutoCopySwitchChanged() {
         isAutoCopyViToEn = autoCopySwitch.isOn
         UserDefaults.standard.set(isAutoCopyViToEn, forKey: "auto_copy_vi_to_en")
+    }
+
+    @objc private func onAutoMuteRoomSwitchChanged() {
+        isAutoMuteRoomOnViPtt = autoMuteRoomSwitch.isOn
+        UserDefaults.standard.set(isAutoMuteRoomOnViPtt, forKey: "auto_mute_room_on_vi_ptt")
+        SpeechManager.shared.autoMuteRoomOnVietnamesePtt = isAutoMuteRoomOnViPtt
     }
 
     @objc private func onPauseTapped() {
@@ -2401,6 +2444,9 @@ final class MainViewController: UIViewController {
             self.pttBannerLabel.text = "🔇 Đang nghe Nói Việt (nói xong thả tay hoặc chạm lại)..."
             PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
             SpeechManager.shared.startVietnamesePtt()
+            if SpeechManager.shared.isVietnamesePttExclusiveActive {
+                self.pttBannerLabel.text = "🔇 Đã tạm ngắt mic phòng • Đang nghe Nói Việt..."
+            }
         }
         if SpeechManager.shared.hasSpeechAndMicPermission {
             beginCapture()
@@ -2434,6 +2480,9 @@ final class MainViewController: UIViewController {
                 self.pttBannerLabel.text = "🔇 Đang nghe Nói Việt (tự dịch sau 1.8s im lặng)..."
                 PiPManager.shared.contentVC.updateVietnamesePttState(isListening: true, spokenText: nil, translatedTarget: nil)
                 SpeechManager.shared.startVietnamesePtt(autoFinishOnSilence: true)
+                if SpeechManager.shared.isVietnamesePttExclusiveActive {
+                    self.pttBannerLabel.text = "🔇 Đã tạm ngắt mic phòng • Đang nghe Nói Việt (tự dịch sau 1.8s)..."
+                }
             }
             if SpeechManager.shared.hasSpeechAndMicPermission {
                 beginHandsFree()

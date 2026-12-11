@@ -194,6 +194,9 @@ final class SpeechManager: NSObject {
     private var routeReconfigureWorkItem: DispatchWorkItem?
     private(set) var isVietnamesePttActive = false
     private var pttStandaloneCapture = false
+    private(set) var isVietnamesePttExclusiveActive = false
+    private var pttRestoreGeneration: UInt64 = 0
+    var autoMuteRoomOnVietnamesePtt: Bool = UserDefaults.standard.object(forKey: "auto_mute_room_on_vi_ptt") as? Bool ?? true
     private(set) var isEnglishCheckActive = false
     private var enCheckStandaloneCapture = false
     private var latestEnCheckText = ""
@@ -241,6 +244,7 @@ final class SpeechManager: NSObject {
     var onVietnamesePttPartial: ((String) -> Void)?
     var onVietnamesePttAutoFinish: (() -> Void)?
     var onVietnamesePttError: ((String) -> Void)?
+    var onVietnamesePttRoomIsolationFallback: ((String) -> Void)?
     var isPiPActiveProvider: (() -> Bool)?
     var onEnglishCheckPartial: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
     var onEnglishCheckAutoFinish: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
@@ -491,6 +495,9 @@ final class SpeechManager: NSObject {
         isPaused = false
         isSessionInterrupted = false
         isVietnamesePttActive = false
+        isVietnamesePttExclusiveActive = false
+        pttRestoreGeneration &+= 1
+        cancelPttAutoTimers()
 
         audioLock.lock()
         taskGeneration &+= 1
@@ -573,7 +580,9 @@ final class SpeechManager: NSObject {
         cancelPttAutoTimers()
         clearPreRollBuffer()
         latestViPttTranscript = ""
+        pttRestoreGeneration &+= 1
         isVietnamesePttActive = true
+        isVietnamesePttExclusiveActive = false
         suppressRouteReconfigureUntil = Date().addingTimeInterval(0.85)
         pttStandaloneCapture = !isListening
         probeTasks.forEach { $0.cancel() }
@@ -651,8 +660,12 @@ final class SpeechManager: NSObject {
         let captured = latestViPttTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         latestViPttTranscript = ""
         let wasStandalone = pttStandaloneCapture
+        let wasExclusive = isVietnamesePttExclusiveActive
         pttStandaloneCapture = false
         isVietnamesePttActive = false
+        isVietnamesePttExclusiveActive = false
+        pttRestoreGeneration &+= 1
+        let restoreGen = pttRestoreGeneration
         suppressRouteReconfigureUntil = Date().addingTimeInterval(0.85)
         if wasStandalone && !isListening {
             audioLock.lock()
@@ -663,19 +676,46 @@ final class SpeechManager: NSObject {
             activeRequest = nil
             audioLock.unlock()
             stopAudioEngineCapture()
-            if !(isPiPActiveProvider?() ?? false) {
+            if wasExclusive || !(isPiPActiveProvider?() ?? false) {
                 try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             }
         } else if isListening {
-            if inputMode == .broadcastInternal {
+            if wasExclusive {
+                // Stop mic tap and deactivate exclusive session first so HelloTalk receives .ended + .shouldResume
+                audioLock.lock()
+                taskGeneration &+= 1
+                activeTask?.cancel()
+                activeTask = nil
+                activeRequest?.endAudio()
+                activeRequest = nil
+                audioLock.unlock()
                 stopAudioEngineCapture()
-                try? configureAudioSession(forVietnamesePtt: false)
-                startSilentKeepAlive()
-                startBroadcastReceivers()
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    guard let self = self,
+                          self.pttRestoreGeneration == restoreGen,
+                          !self.isVietnamesePttActive,
+                          self.isListening else { return }
+                    try? self.configureAudioSession(forVietnamesePtt: false)
+                    if self.inputMode == .broadcastInternal {
+                        self.startSilentKeepAlive()
+                        self.startBroadcastReceivers()
+                    } else if !self.audioEngine.isRunning {
+                        try? self.startAudioEngineCapture()
+                    }
+                    self.beginRecognitionTask(forVietnamese: false)
+                }
             } else {
-                try? configureAudioSession(forVietnamesePtt: false)
+                if inputMode == .broadcastInternal {
+                    stopAudioEngineCapture()
+                    try? configureAudioSession(forVietnamesePtt: false)
+                    startSilentKeepAlive()
+                    startBroadcastReceivers()
+                } else {
+                    try? configureAudioSession(forVietnamesePtt: false)
+                }
+                beginRecognitionTask(forVietnamese: false)
             }
-            beginRecognitionTask(forVietnamese: false)
         }
         return captured
     }
@@ -903,6 +943,27 @@ final class SpeechManager: NSObject {
 
         case .speakerA2DP:
             let builtInMic = session.availableInputs?.first(where: { $0.portType == .builtInMic })
+            let wantsExclusive = forVietnamesePtt && isVietnamesePttActive && autoMuteRoomOnVietnamesePtt
+            if wantsExclusive {
+                do {
+                    // Omit .mixWithOthers so iOS sends AVAudioSession.interruptionNotification (.began) to HelloTalk Voice Room
+                    try applyAudioSessionIfNeeded(
+                        session: session,
+                        category: .playAndRecord,
+                        mode: .default,
+                        options: [.defaultToSpeaker, .allowBluetoothA2DP],
+                        preferredPort: builtInMic
+                    )
+                    isVietnamesePttExclusiveActive = true
+                    return
+                } catch {
+                    // Background exclusive takeover can be denied by iOS (cannotInterruptOthers); gracefully fall back to .mixWithOthers
+                    isVietnamesePttExclusiveActive = false
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onVietnamesePttRoomIsolationFallback?("⚠ iOS chặn ngắt mic phòng từ nền — đang thu song song")
+                    }
+                }
+            }
             try applyAudioSessionIfNeeded(
                 session: session,
                 category: .playAndRecord,
