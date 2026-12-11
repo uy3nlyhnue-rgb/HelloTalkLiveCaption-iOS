@@ -105,6 +105,7 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var pttStatusText = ""
     private(set) var pttPhoneticText = ""
     private(set) var isPttActiveBanner = false
+    private(set) var broadcastAlertText = ""
     private(set) var lookupWordText = ""
     private(set) var lookupPhoneticText = ""
     private(set) var lookupMeaningText = ""
@@ -311,6 +312,15 @@ final class PiPCaptionContentViewController: UIViewController {
         DispatchQueue.main.async { [weak self] in
             self?.routeBadgeText = text
             self?.onStateUpdated?()
+        }
+    }
+
+    func setBroadcastAlert(_ text: String?) {
+        let next = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.broadcastAlertText != next else { return }
+            self.broadcastAlertText = next
+            self.onStateUpdated?()
         }
     }
 
@@ -711,6 +721,28 @@ final class PiPCaptionContentViewController: UIViewController {
                 subAttr: subAttr, subH: subH, subTruncated: subTruncated,
                 bgColor: bg, borderColor: nil,
                 bannerH: bannerH, innerW: innerW, bannerPadX: bannerPadX, bannerPadY: bannerPadY, interGap: interGap
+            )
+        }
+
+        if !broadcastAlertText.isEmpty {
+            let titleAttr = NSAttributedString(
+                string: Self.normalizeWrappableText(broadcastAlertText),
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 11.5, weight: .bold),
+                    .foregroundColor: UIColor.white,
+                    .paragraphStyle: bannerStyle
+                ]
+            )
+            let maxH: CGFloat = logicalHeight <= 130 ? 34 : 52
+            let natH = ceil(titleAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+            let titleH = min(maxH, natH)
+            let bannerH = bannerPadY + titleH + bannerPadY
+            return TopBannerContent(
+                titleAttr: titleAttr, titleH: titleH, titleTruncated: natH > maxH,
+                subAttr: nil, subH: 0, subTruncated: false,
+                bgColor: UIColor(red: 217/255, green: 119/255, blue: 6/255, alpha: 0.96),
+                borderColor: UIColor(red: 253/255, green: 224/255, blue: 71/255, alpha: 0.75),
+                bannerH: bannerH, innerW: innerW, bannerPadX: bannerPadX, bannerPadY: bannerPadY, interGap: 0
             )
         }
 
@@ -1428,6 +1460,7 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
 
     var onPiPStatusChanged: ((Bool) -> Void)?
     var onPiPPlayPauseToggled: ((Bool) -> Void)?
+    var onPiPSkipToggled: ((Bool) -> Void)?
     var onPiPError: ((String) -> Void)?
 
     private override init() {
@@ -1492,6 +1525,13 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
 
     func setAutoStartEnabled(_ enabled: Bool) {
         pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
+    }
+
+    func setLinearPlayback(_ linear: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            self?.pipController?.requiresLinearPlayback = linear
+            self?.pipController?.invalidatePlaybackState()
+        }
     }
 
     func setPlayingState(_ playing: Bool, updateBannerPaused: Bool = true) {
@@ -1666,6 +1706,10 @@ final class PiPManager: NSObject, AVPictureInPictureControllerDelegate, AVPictur
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) {
+        let isForward = skipInterval.seconds >= 0
+        DispatchQueue.main.async { [weak self] in
+            self?.onPiPSkipToggled?(isForward)
+        }
         completionHandler()
     }
 }

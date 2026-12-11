@@ -222,6 +222,11 @@ final class SpeechManager: NSObject {
     private let tcpQueue = DispatchQueue(label: "ht.speech.tcp")
     private var tcpLeftoverByte: UInt8?
     private var tcpBindRetryCount = 0
+    private var broadcastWatchdogTimer: DispatchSourceTimer?
+    private var broadcastListeningStartTime: CFAbsoluteTime = 0
+    private var lastBroadcastPacketTime: CFAbsoluteTime = 0
+    private var lastBroadcastAudibleTime: CFAbsoluteTime = 0
+    private var isBroadcastSilenceAlerted = false
     private var pttAutoFinishWorkItem: DispatchWorkItem?
     private var pttMaxTimeoutWorkItem: DispatchWorkItem?
     private let float16kFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)
@@ -251,6 +256,7 @@ final class SpeechManager: NSObject {
     var onEnglishCheckError: ((String) -> Void)?
     var onBroadcastStateChanged: ((Bool) -> Void)?
     var onBroadcastDiagnostic: ((String) -> Void)?
+    var onBroadcastSilenceChanged: ((Bool, String?) -> Void)?
     var onRouteChanged: ((String) -> Void)?
     var onSignalLevel: ((Float, Int) -> Void)? // (level 0..1, broadcastPacketCount)
     var onDetectedLanguageChanged: ((SourceLanguage) -> Void)?
@@ -1055,9 +1061,11 @@ final class SpeechManager: NSObject {
 
         startTcpListener()
         startUdpBroadcastReceiver()
+        startBroadcastSilenceWatchdog()
     }
 
     private func stopBroadcastReceivers() {
+        stopBroadcastSilenceWatchdog()
         ringThread?.cancel()
         ringThread = nil
         ringBridge?.close()
@@ -1065,6 +1073,53 @@ final class SpeechManager: NSObject {
 
         stopTcpListener()
         stopUdpBroadcastReceiver()
+    }
+
+    private func startBroadcastSilenceWatchdog() {
+        stopBroadcastSilenceWatchdog()
+        let now = CFAbsoluteTimeGetCurrent()
+        broadcastListeningStartTime = now
+        lastBroadcastPacketTime = 0
+        lastBroadcastAudibleTime = 0
+        isBroadcastSilenceAlerted = false
+
+        let timer = DispatchSource.makeTimerSource(queue: tcpQueue)
+        timer.schedule(deadline: .now() + 1.0, repeating: 1.0)
+        timer.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            guard self.isListening,
+                  self.inputMode == .broadcastInternal,
+                  self.isBroadcastRunning,
+                  !self.isPaused,
+                  !self.isVietnamesePttActive,
+                  !self.isEnglishCheckActive else { return }
+
+            let t = CFAbsoluteTimeGetCurrent()
+            let baseline = max(self.broadcastListeningStartTime, self.lastBroadcastAudibleTime)
+            if (t - baseline) >= 5.0 && !self.isBroadcastSilenceAlerted {
+                self.isBroadcastSilenceAlerted = true
+                let hasPackets = self.lastBroadcastPacketTime > self.broadcastListeningStartTime
+                let msg = hasPackets
+                    ? "⚠ App đang khóa thu nội bộ (VoIP) — Mở Loa ngoài & bấm ⏩ chuyển Mic iPhone"
+                    : "⚠ Không thấy âm thanh app (.audioApp) — Mở Loa ngoài & bấm ⏩ chuyển Mic iPhone"
+                DispatchQueue.main.async { [weak self] in
+                    self?.onBroadcastSilenceChanged?(true, msg)
+                }
+            }
+        }
+        timer.resume()
+        broadcastWatchdogTimer = timer
+    }
+
+    private func stopBroadcastSilenceWatchdog() {
+        broadcastWatchdogTimer?.cancel()
+        broadcastWatchdogTimer = nil
+        if isBroadcastSilenceAlerted {
+            isBroadcastSilenceAlerted = false
+            DispatchQueue.main.async { [weak self] in
+                self?.onBroadcastSilenceChanged?(false, nil)
+            }
+        }
     }
 
     private func ringPollLoop(bridge: AudioRingBridge) {
@@ -1245,6 +1300,17 @@ final class SpeechManager: NSObject {
         audioLock.unlock()
 
         let rms = sqrt(sumSq / Float(max(1, sampleCount)))
+        let now = CFAbsoluteTimeGetCurrent()
+        lastBroadcastPacketTime = now
+        if rms > 0.0005 {
+            lastBroadcastAudibleTime = now
+            if isBroadcastSilenceAlerted {
+                isBroadcastSilenceAlerted = false
+                DispatchQueue.main.async { [weak self] in
+                    self?.onBroadcastSilenceChanged?(false, nil)
+                }
+            }
+        }
         appendAutoFloat16kSamples(from: floatBuf, rms: Double(rms))
         appendConvertedFloatBuffer(floatBuf)
         evaluateRmsTurn(rms: Double(rms), threshold: 0.012)
@@ -1896,6 +1962,8 @@ final class SpeechManager: NSObject {
                 guard let obs = obs else { return }
                 let mgr = Unmanaged<SpeechManager>.fromOpaque(obs).takeUnretainedValue()
                 DispatchQueue.main.async {
+                    mgr.broadcastListeningStartTime = CFAbsoluteTimeGetCurrent()
+                    mgr.isBroadcastSilenceAlerted = false
                     mgr.isBroadcastRunning = true
                     mgr.onBroadcastStateChanged?(true)
                 }

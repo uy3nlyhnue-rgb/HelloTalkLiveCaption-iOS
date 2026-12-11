@@ -1289,6 +1289,11 @@ final class MainViewController: UIViewController {
             PiPManager.shared.setPlayingState(playing)
             self.refreshControlStripUI()
         }
+        PiPManager.shared.onPiPSkipToggled = { [weak self] _ in
+            guard let self = self else { return }
+            guard SpeechManager.shared.inputMode == .broadcastInternal else { return }
+            self.switchBroadcastToSpeakerA2DP()
+        }
         PiPManager.shared.onPiPError = { [weak self] err in
             DispatchQueue.main.async {
                 self?.pttBannerLabel.isHidden = false
@@ -1405,6 +1410,19 @@ final class MainViewController: UIViewController {
             self.pttBannerLabel.text = msg
             let concise = msg.count > 34 ? String(msg.prefix(32)) + "…" : msg
             PiPManager.shared.contentVC.updateRouteBadge(concise)
+        }
+        SpeechManager.shared.onBroadcastSilenceChanged = { [weak self] isSilent, msg in
+            guard let self = self else { return }
+            if isSilent, let msg = msg {
+                self.signalStatusLabel.text = msg
+                self.signalStatusLabel.textColor = HTTheme.coral
+                PiPManager.shared.contentVC.setBroadcastAlert(msg)
+                PiPManager.shared.setLinearPlayback(false)
+            } else {
+                PiPManager.shared.contentVC.setBroadcastAlert(nil)
+                PiPManager.shared.setLinearPlayback(true)
+                self.updateRouteIndicator()
+            }
         }
         SpeechManager.shared.onVietnamesePttPartial = { [weak self] viText in
             guard let self = self else { return }
@@ -1554,6 +1572,10 @@ final class MainViewController: UIViewController {
         let mode = AudioInputMode(rawValue: audioModeSegment.selectedSegmentIndex) ?? .speakerA2DP
         UserDefaults.standard.set(mode.rawValue, forKey: "audio_input_mode")
         broadcastRow.isHidden = (mode != .broadcastInternal)
+        if mode != .broadcastInternal {
+            PiPManager.shared.contentVC.setBroadcastAlert(nil)
+            PiPManager.shared.setLinearPlayback(true)
+        }
         SpeechManager.shared.setInputMode(mode)
         updateRouteIndicator()
         if mode == .broadcastInternal {
@@ -1563,6 +1585,19 @@ final class MainViewController: UIViewController {
                 showBluetoothChecklist()
             }
         }
+    }
+
+    private func switchBroadcastToSpeakerA2DP() {
+        let mode = AudioInputMode.speakerA2DP
+        audioModeSegment.selectedSegmentIndex = mode.rawValue
+        UserDefaults.standard.set(mode.rawValue, forKey: "audio_input_mode")
+        broadcastRow.isHidden = true
+        PiPManager.shared.contentVC.setBroadcastAlert(nil)
+        PiPManager.shared.setLinearPlayback(true)
+        SpeechManager.shared.setInputMode(mode)
+        updateRouteIndicator()
+        signalStatusLabel.text = "✓ Đã chuyển sang Mic iPhone (A2DP) — hãy bật Loa ngoài"
+        signalStatusLabel.textColor = HTTheme.greenLive
     }
 
     @objc private func onDisplayModeChanged() {
