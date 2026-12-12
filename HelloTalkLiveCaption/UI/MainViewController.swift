@@ -258,6 +258,8 @@ final class MainViewController: UIViewController {
     private var isAutoCopyViToEn = false
     private var isAutoMuteRoomOnViPtt = true
     private var activeViPttTurnId: UUID?
+    private var activeEnTurnId: UUID?
+    private var enDraftGeneration: Int = 0
     private var latestViPttSpokenText = ""
     private var themeIndex = 0
     private var fontSizePt: CGFloat = 17
@@ -1466,22 +1468,71 @@ final class MainViewController: UIViewController {
 
         segmenter.onActiveClauseChanged = { [weak self] activeEn in
             guard let self = self else { return }
+            let trimmed = activeEn.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                self.currentActiveEn = ""
+                self.currentActiveVi = ""
+                self.clearActiveEnDraftTurn()
+                PiPManager.shared.contentVC.updateActiveCaption(english: "", vietnamese: "")
+                return
+            }
+
             self.currentActiveEn = activeEn
             let pendingVi: String
             if !self.currentActiveVi.isEmpty {
                 pendingVi = self.currentActiveVi
-            } else if SpeechManager.shared.sourceLanguage.isAuto {
-                pendingVi = "⏳ (từ \(SpeechManager.shared.effectiveSourceLanguage.displayNameVi)) Đang dịch..."
+            } else if self.displayMode != .originalOnly {
+                pendingVi = SpeechManager.shared.sourceLanguage.isAuto
+                    ? "⏳ (từ \(SpeechManager.shared.effectiveSourceLanguage.displayNameVi)) Đang dịch..."
+                    : "⏳ Đang dịch..."
             } else {
-                pendingVi = "⏳ Đang dịch..."
+                pendingVi = ""
             }
+
+            if let tid = self.activeEnTurnId, self.historyTurns.contains(where: { $0.id == tid }) {
+                self.updateTranscriptTurnSourceAndTranslation(
+                    turnId: tid,
+                    sourceText: activeEn,
+                    vietnamese: pendingVi,
+                    sourceBadge: SpeechManager.shared.currentAutoBadge,
+                    isDraft: true
+                )
+            } else {
+                self.enDraftGeneration += 1
+                if self.pendingTurnBreak && !self.historyTurns.isEmpty { self.speakerParity.toggle() }
+                self.pendingTurnBreak = false
+                let accent = self.speakerParity ? HTTheme.amber : HTTheme.htBlue
+                let speaker = self.speakerParity ? "Người nói B" : "Người nói A"
+                self.activeEnTurnId = self.appendTranscriptTurn(
+                    english: activeEn,
+                    vietnamese: pendingVi,
+                    accentColor: accent,
+                    speakerTag: speaker,
+                    isDraft: true,
+                    animatedScroll: false
+                )
+            }
+
             PiPManager.shared.contentVC.updateActiveCaption(english: activeEn, vietnamese: pendingVi)
 
             if self.displayMode != .originalOnly {
+                let expectedTurnId = self.activeEnTurnId
+                let expectedGen = self.enDraftGeneration
                 TranslationManager.shared.translatePartialDebounced(text: activeEn) { [weak self] vi in
-                    guard let self = self, self.currentActiveEn == activeEn else { return }
+                    guard let self = self,
+                          self.currentActiveEn == activeEn,
+                          self.enDraftGeneration == expectedGen,
+                          let tid = expectedTurnId,
+                          self.activeEnTurnId == tid else { return }
                     self.currentActiveVi = vi
                     PiPManager.shared.contentVC.updateActiveCaption(english: activeEn, vietnamese: vi)
+                    self.updateTranscriptTurnSourceAndTranslation(
+                        turnId: tid,
+                        sourceText: activeEn,
+                        vietnamese: vi,
+                        sourceBadge: SpeechManager.shared.currentAutoBadge,
+                        isDraft: true
+                    )
                 }
             }
         }
@@ -1888,14 +1939,26 @@ final class MainViewController: UIViewController {
     }
 
     private func commitFinalSentence(_ finalEn: String) {
-        if pendingTurnBreak && !historyTurns.isEmpty { speakerParity.toggle() }
-        pendingTurnBreak = false
-
-        let accent = speakerParity ? HTTheme.amber : HTTheme.htBlue
-        let speaker = speakerParity ? "Người nói B" : "Người nói A"
-
+        enDraftGeneration += 1
         let previewVi = (displayMode != .originalOnly) ? (currentActiveVi.isEmpty ? "..." : currentActiveVi) : ""
-        let turnId = appendTranscriptTurn(english: finalEn, vietnamese: previewVi, accentColor: accent, speakerTag: speaker)
+        let turnId: UUID
+        if let tid = activeEnTurnId, historyTurns.contains(where: { $0.id == tid }) {
+            activeEnTurnId = nil
+            turnId = tid
+            updateTranscriptTurnSourceAndTranslation(
+                turnId: tid,
+                sourceText: finalEn,
+                vietnamese: previewVi,
+                sourceBadge: SpeechManager.shared.currentAutoBadge,
+                isDraft: false
+            )
+        } else {
+            if pendingTurnBreak && !historyTurns.isEmpty { speakerParity.toggle() }
+            pendingTurnBreak = false
+            let accent = speakerParity ? HTTheme.amber : HTTheme.htBlue
+            let speaker = speakerParity ? "Người nói B" : "Người nói A"
+            turnId = appendTranscriptTurn(english: finalEn, vietnamese: previewVi, accentColor: accent, speakerTag: speaker)
+        }
 
         PiPManager.shared.contentVC.pushCommittedSentence(
             english: finalEn,
@@ -1989,6 +2052,19 @@ final class MainViewController: UIViewController {
     }
 
     @discardableResult
+    private func clearActiveEnDraftTurn() {
+        enDraftGeneration += 1
+        guard let tid = activeEnTurnId else { return }
+        activeEnTurnId = nil
+        if let idx = historyTurns.firstIndex(where: { $0.id == tid && $0.isDraft }) {
+            historyTurns.remove(at: idx)
+            if let card = cardViewsByTurnId.removeValue(forKey: tid) {
+                transcriptStack.removeArrangedSubview(card)
+                card.removeFromSuperview()
+            }
+        }
+    }
+
     func appendTranscriptTurn(
         english: String,
         vietnamese: String,
@@ -1996,6 +2072,7 @@ final class MainViewController: UIViewController {
         speakerTag: String = "Người nói A",
         sourceBadge: String? = nil,
         copyableEnglish: String? = nil,
+        isDraft: Bool = false,
         animatedScroll: Bool = true
     ) -> UUID {
         let anchor = isTranscriptPinnedToTop ? nil : captureTranscriptAnchor()
@@ -2004,6 +2081,7 @@ final class MainViewController: UIViewController {
         var turn = TranscriptTurn(english: english, vietnamese: vietnamese, accentColor: accentColor, speakerTag: speakerTag)
         turn.sourceBadge = badge
         turn.copyableEnglish = copyableEnglish
+        turn.isDraft = isDraft
         historyTurns.append(turn)
 
         var nextAnchor = anchor
@@ -2361,6 +2439,9 @@ final class MainViewController: UIViewController {
             SpeechManager.shared.stopListening()
             PiPManager.shared.stopPiP()
             segmenter.reset()
+            clearActiveEnDraftTurn()
+            currentActiveEn = ""
+            currentActiveVi = ""
             isRunning = false
             isPaused = false
             refreshControlStripUI()
