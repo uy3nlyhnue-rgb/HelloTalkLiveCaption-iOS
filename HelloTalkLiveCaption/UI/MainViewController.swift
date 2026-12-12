@@ -310,6 +310,7 @@ final class MainViewController: UIViewController {
     private var isProgrammaticTranscriptScroll = false
     private let bottomSnapThreshold: CGFloat = 28
     private var lastTranscriptScrollBoundsSize: CGSize = .zero
+    private var previewHeightConstraint: NSLayoutConstraint?
 
     var isTranscriptAutoScrollPaused: Bool { !isTranscriptPinnedToBottom }
     var isScrollToLatestVisible: Bool { !scrollToLatestButton.isHidden }
@@ -995,6 +996,7 @@ final class MainViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updatePreviewContainerHeight()
         let currentSize = transcriptScroll.bounds.size
         guard currentSize.width > 0 && currentSize.height > 0 else { return }
         if lastTranscriptScrollBoundsSize != .zero && currentSize != lastTranscriptScrollBoundsSize {
@@ -1105,6 +1107,7 @@ final class MainViewController: UIViewController {
         } else {
             PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
         }
+        updatePreviewContainerHeight()
         PiPManager.shared.contentVC.applyOpacity(pipOpacity)
         PiPManager.shared.contentVC.applyTheme(themeIndex)
         PiPManager.shared.contentVC.setDisplayMode(displayMode)
@@ -1203,6 +1206,8 @@ final class MainViewController: UIViewController {
         quickReplyScroll.addSubview(quickReplyStack)
 
         let g = view.safeAreaLayoutGuide
+        let previewHeight = previewContainer.heightAnchor.constraint(equalToConstant: 159)
+        previewHeightConstraint = previewHeight
         NSLayoutConstraint.activate([
             headerStack.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
             headerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
@@ -1211,7 +1216,7 @@ final class MainViewController: UIViewController {
             previewContainer.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 8),
             previewContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             previewContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            previewContainer.heightAnchor.constraint(equalToConstant: 92),
+            previewHeight,
 
             controlsStack.topAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: 6),
             controlsStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
@@ -2354,6 +2359,20 @@ final class MainViewController: UIViewController {
             pipHeightLabel.text = "Cao:\(Int(pipCustomHeight))"
             PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
         }
+        updatePreviewContainerHeight()
+    }
+
+    private func updatePreviewContainerHeight() {
+        guard let heightConstraint = previewHeightConstraint else { return }
+        let availableWidth = max(view.bounds.width - 28, 280)
+        let logicalSize = PiPManager.shared.contentVC.activeLogicalSize
+        let ratio = logicalSize.height / max(logicalSize.width, 1)
+        let maxPreviewHeight: CGFloat = min(200, max(120, view.bounds.height * 0.25))
+        let targetHeight = min(max(round(availableWidth * ratio), 116), maxPreviewHeight)
+        if abs(heightConstraint.constant - targetHeight) > 0.5 {
+            heightConstraint.constant = targetHeight
+            view.setNeedsLayout()
+        }
     }
 
     @objc private func onPipCustomSizeChanged() {
@@ -2370,6 +2389,7 @@ final class MainViewController: UIViewController {
         ud.set(Double(pipCustomWidth), forKey: "pip_custom_w")
         ud.set(Double(pipCustomHeight), forKey: "pip_custom_h")
         PiPManager.shared.contentVC.applyCustomSize(clamped)
+        updatePreviewContainerHeight()
     }
 
     @objc private func onOpacityChanged() {
