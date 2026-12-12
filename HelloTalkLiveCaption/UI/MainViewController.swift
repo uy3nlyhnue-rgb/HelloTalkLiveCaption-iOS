@@ -260,6 +260,7 @@ final class MainViewController: UIViewController {
     private var activeViPttTurnId: UUID?
     private var activeEnTurnId: UUID?
     private var enDraftGeneration: Int = 0
+    private var didAutoStartOnLaunch = false
     private var latestViPttSpokenText = ""
     private var themeIndex = 0
     private var fontSizePt: CGFloat = 17
@@ -951,6 +952,15 @@ final class MainViewController: UIViewController {
             sp.prefersGrabberVisible = true
         }
         present(sheet, animated: true)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !didAutoStartOnLaunch else { return }
+        didAutoStartOnLaunch = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.autoStartLiveAndBroadcastIfNeeded()
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -2434,6 +2444,30 @@ final class MainViewController: UIViewController {
         present(alert, animated: true)
     }
 
+    private func autoStartLiveAndBroadcastIfNeeded() {
+        if !isRunning {
+            startLiveSession { [weak self] started in
+                guard started else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    self?.triggerBroadcastPickerIfNeeded()
+                }
+            }
+        } else {
+            triggerBroadcastPickerIfNeeded()
+        }
+    }
+
+    private func triggerBroadcastPickerIfNeeded() {
+        guard SpeechManager.shared.inputMode == .broadcastInternal,
+              !SpeechManager.shared.isBroadcastRunning else { return }
+        for subview in broadcastPicker.subviews {
+            if let btn = subview as? UIButton {
+                btn.sendActions(for: .touchUpInside)
+                break
+            }
+        }
+    }
+
     @objc private func onToggleLiveTapped() {
         if isRunning {
             SpeechManager.shared.stopListening()
@@ -2450,8 +2484,15 @@ final class MainViewController: UIViewController {
             return
         }
 
+        startLiveSession()
+    }
+
+    private func startLiveSession(completion: ((Bool) -> Void)? = nil) {
         SpeechManager.shared.requestPermissions { [weak self] granted in
-            guard let self = self else { return }
+            guard let self = self else {
+                completion?(false)
+                return
+            }
             guard granted else {
                 let alert = UIAlertController(title: "Cần cấp quyền", message: "Hãy bật Microphone & Nhận dạng giọng nói trong Cài đặt iPhone.", preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "Mở Cài đặt", style: .default) { _ in
@@ -2459,6 +2500,7 @@ final class MainViewController: UIViewController {
                 })
                 alert.addAction(UIAlertAction(title: "Đóng", style: .cancel))
                 self.present(alert, animated: true)
+                completion?(false)
                 return
             }
             do {
@@ -2471,9 +2513,11 @@ final class MainViewController: UIViewController {
                 self.updateRouteIndicator()
                 self.toggleButton.setTitle("CC Dừng Live", for: .normal)
                 self.toggleButton.backgroundColor = HTTheme.coral
+                completion?(true)
             } catch {
                 self.pttBannerLabel.isHidden = false
                 self.pttBannerLabel.text = "Lỗi thu âm: \(error.localizedDescription)"
+                completion?(false)
             }
         }
     }
