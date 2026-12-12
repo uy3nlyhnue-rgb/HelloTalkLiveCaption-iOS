@@ -814,4 +814,35 @@ final class CaptionLogicTests: XCTestCase {
         """.data(using: .utf8)!
         XCTAssertEqual(TranslationManager.parseLingvaResponse(lingvaJson), "Trông anh ấy trẻ con quá trời luôn.")
     }
+
+    func testSavedSentenceStoreLifecycle() {
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("saved_sentences_test_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        let store = SavedSentenceStore(customURL: tmpURL)
+        XCTAssertTrue(store.loadAll().isEmpty)
+
+        // Save + deduplicate (case & extra spaces)
+        let saved = store.save(english: "How are you doing today?", vietnamese: "Hôm nay bạn thế nào?")
+        XCTAssertNotNil(saved)
+        XCTAssertTrue(store.contains(english: "  how   are you doing today? "))
+        _ = store.save(english: "how are you doing today?", vietnamese: "Hôm nay bạn khỏe không?")
+        XCTAssertEqual(store.loadAll().count, 1)
+        XCTAssertEqual(store.loadAll().first?.vietnamese, "Hôm nay bạn khỏe không?")
+
+        // Practice count increment
+        store.incrementPracticeCount(english: "How are you doing today?")
+        XCTAssertEqual(store.loadAll().first?.practiceCount, 1)
+
+        // Update
+        if let id = saved?.id {
+            XCTAssertTrue(store.update(id: id, english: "How have you been?", vietnamese: "Dạo này bạn sao rồi?"))
+            XCTAssertEqual(store.loadAll().first?.english, "How have you been?")
+            store.delete(id: id)
+            XCTAssertTrue(store.loadAll().isEmpty)
+        } else {
+            XCTFail("Expected saved item ID")
+        }
+    }
 }

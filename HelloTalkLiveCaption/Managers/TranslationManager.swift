@@ -400,6 +400,41 @@ final class TranslationManager {
         translateViToTarget(vietnameseText: vietnameseText, completion: completion)
     }
 
+    /// Always translates Vietnamese -> English (`en`) regardless of live-caption sourceLanguage,
+    /// and invokes `completion(nil)` if all endpoints fail or time out so UI spinners always stop.
+    func translateVietnameseToEnglish(_ text: String, completion: @escaping (String?) -> Void) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        let cacheKey = "vi2en:\(clean)"
+        if let cached = cache.object(forKey: cacheKey as NSString) as String? {
+            DispatchQueue.main.async { completion(cached) }
+            return
+        }
+
+        let stateLock = NSLock()
+        var finished = false
+        let finishOnce: (String?) -> Void = { result in
+            stateLock.lock()
+            let shouldCall = !finished
+            finished = true
+            stateLock.unlock()
+            guard shouldCall else { return }
+            DispatchQueue.main.async { completion(result) }
+        }
+
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 7.5) {
+            finishOnce(nil)
+        }
+
+        queryGoogleNMTFull(text: clean, from: "vi", to: "en", cacheKey: cacheKey, romCacheKey: nil) { translated, _, _ in
+            let out = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+            finishOnce(out.isEmpty ? nil : out)
+        }
+    }
+
     private func lookupFast(_ cacheKey: String, rawNormalized: String) -> String? {
         if sourceLanguage == .english || sourceLanguage == .auto {
             let norm = rawNormalized.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:"))

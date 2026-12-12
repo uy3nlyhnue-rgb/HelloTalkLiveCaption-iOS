@@ -32,6 +32,8 @@
 		110023 /* SpeakVietnameseShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100022 /* SpeakVietnameseShortcut.swift */; };
 		110024 /* AutoLanguageDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100023 /* AutoLanguageDetector.swift */; };
 		110025 /* PronunciationEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100024 /* PronunciationEvaluator.swift */; };
+		110026 /* SavedSentenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100025 /* SavedSentenceStore.swift */; };
+		110027 /* SavedSentencesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100026 /* SavedSentencesViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -93,6 +95,8 @@
 		100022 /* SpeakVietnameseShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeakVietnameseShortcut.swift; sourceTree = "<group>"; };
 		100023 /* AutoLanguageDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoLanguageDetector.swift; sourceTree = "<group>"; };
 		100024 /* PronunciationEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PronunciationEvaluator.swift; sourceTree = "<group>"; };
+		100025 /* SavedSentenceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedSentenceStore.swift; sourceTree = "<group>"; };
+		100026 /* SavedSentencesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedSentencesViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -184,6 +188,7 @@
 				100022 /* SpeakVietnameseShortcut.swift */,
 				100023 /* AutoLanguageDetector.swift */,
 				100024 /* PronunciationEvaluator.swift */,
+				100025 /* SavedSentenceStore.swift */,
 			);
 			path = Managers;
 			sourceTree = "<group>";
@@ -201,6 +206,7 @@
 			children = (
 				100006 /* MainViewController.swift */,
 				100016 /* VocabularyViewController.swift */,
+				100026 /* SavedSentencesViewController.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -366,6 +372,8 @@
 				110023 /* SpeakVietnameseShortcut.swift in Sources */,
 				110024 /* AutoLanguageDetector.swift in Sources */,
 				110025 /* PronunciationEvaluator.swift in Sources */,
+				110026 /* SavedSentenceStore.swift in Sources */,
+				110027 /* SavedSentencesViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

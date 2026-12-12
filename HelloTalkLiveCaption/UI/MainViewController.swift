@@ -2748,10 +2748,25 @@ extension MainViewController {
         }
     }
 
-    fileprivate final class PronunciationPracticeViewController: UIViewController {
+    fileprivate final class PronunciationPracticeViewController: UIViewController, UITextFieldDelegate {
         private let initialTarget: String
         private let tts = AVSpeechSynthesizer()
+        private let scrollView = UIScrollView()
+        private let savedListBtn = UIButton(type: .system)
+        private let viToggleBtn = UIButton(type: .system)
+        private let viCardBody = UIStackView()
+        private let viInputField = UITextField()
+        private let viTranslateBtn = UIButton(type: .system)
+        private let viSpinner = UIActivityIndicatorView(style: .medium)
+        private let viStatusLabel = UILabel()
+        private let viResultCard = UIView()
+        private let viResultEnLabel = UILabel()
+        private let viUseBtn = UIButton(type: .system)
+        private let viSaveBtn = UIButton(type: .system)
+
         private let targetField = UITextField()
+        private let saveSentenceBtn = UIButton(type: .system)
+        private let targetMeaningLabel = UILabel()
         private let phoneticHintLabel = UILabel()
         private let sampleBtn = UIButton(type: .system)
         private let micBtn = UIButton(type: .system)
@@ -2759,6 +2774,12 @@ extension MainViewController {
         private let scoreBadgeLabel = UILabel()
         private let wordsResultView = UITextView()
         private let summaryLabel = UILabel()
+        private let toastLabel = UILabel()
+
+        private var currentVietnameseMeaning = ""
+        private var lastTranslatedVi = ""
+        private var lastTranslatedEn = ""
+        private var isViCardExpanded = true
         private var isRecording = false
 
         init(initialTarget: String) {
@@ -2784,15 +2805,32 @@ extension MainViewController {
             view.backgroundColor = HTTheme.bgPrimary
 
             let titleLbl = UILabel()
-            titleLbl.text = "🎯 Kiểm tra phát âm Tiếng Anh"
+            titleLbl.text = "🎯 Phát âm Tiếng Anh"
             titleLbl.textColor = HTTheme.textPrimary
-            titleLbl.font = UIFont.systemFont(ofSize: 19, weight: .bold)
+            titleLbl.font = UIFont.systemFont(ofSize: 18, weight: .bold)
+
+            savedListBtn.setTitleColor(HTTheme.amber, for: .normal)
+            savedListBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+            savedListBtn.backgroundColor = HTTheme.surface
+            savedListBtn.layer.cornerRadius = 15
+            savedListBtn.layer.borderWidth = 1
+            savedListBtn.layer.borderColor = HTTheme.amber.withAlphaComponent(0.45).cgColor
+            savedListBtn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 11, bottom: 6, right: 11)
+            savedListBtn.setContentHuggingPriority(.required, for: .horizontal)
+            savedListBtn.addTarget(self, action: #selector(onSavedListTapped), for: .touchUpInside)
+
+            let headerRow = UIStackView(arrangedSubviews: [titleLbl, savedListBtn])
+            headerRow.axis = .horizontal
+            headerRow.alignment = .center
+            headerRow.spacing = 8
 
             let subLbl = UILabel()
-            subLbl.text = "Đọc câu mẫu hoặc để trống để đọc tự do — app sẽ chấm điểm từng từ:"
+            subLbl.text = "Đọc câu mẫu, dịch Việt → Anh hoặc để trống đọc tự do:"
             subLbl.textColor = HTTheme.textMuted
             subLbl.font = UIFont.systemFont(ofSize: 12, weight: .medium)
             subLbl.numberOfLines = 0
+
+            let viCard = buildViToEnCard()
 
             targetField.text = initialTarget
             targetField.placeholder = "Nhập câu Tiếng Anh muốn luyện (hoặc để trống đọc tự do)..."
@@ -2805,8 +2843,27 @@ extension MainViewController {
             targetField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
             targetField.leftViewMode = .always
             targetField.clearButtonMode = .whileEditing
+            targetField.returnKeyType = .done
+            targetField.delegate = self
             targetField.addTarget(self, action: #selector(onTargetChanged), for: .editingChanged)
             targetField.heightAnchor.constraint(equalToConstant: 42).isActive = true
+
+            saveSentenceBtn.backgroundColor = HTTheme.surface
+            saveSentenceBtn.layer.cornerRadius = 10
+            saveSentenceBtn.layer.borderWidth = 1
+            saveSentenceBtn.layer.borderColor = HTTheme.border.cgColor
+            saveSentenceBtn.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            saveSentenceBtn.heightAnchor.constraint(equalToConstant: 42).isActive = true
+            saveSentenceBtn.addTarget(self, action: #selector(onSaveCurrentSentenceTapped), for: .touchUpInside)
+
+            let targetRow = UIStackView(arrangedSubviews: [targetField, saveSentenceBtn])
+            targetRow.axis = .horizontal
+            targetRow.spacing = 8
+
+            targetMeaningLabel.textColor = HTTheme.skyCyan
+            targetMeaningLabel.font = UIFont.systemFont(ofSize: 12.5, weight: .medium)
+            targetMeaningLabel.numberOfLines = 0
+            targetMeaningLabel.isHidden = true
 
             phoneticHintLabel.textColor = HTTheme.amber
             phoneticHintLabel.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
@@ -2844,45 +2901,241 @@ extension MainViewController {
             wordsResultView.isEditable = false
             wordsResultView.isScrollEnabled = true
             wordsResultView.textContainerInset = UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-            wordsResultView.heightAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+            wordsResultView.heightAnchor.constraint(greaterThanOrEqualToConstant: 88).isActive = true
 
             summaryLabel.textColor = HTTheme.textPrimary
             summaryLabel.font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
             summaryLabel.numberOfLines = 0
 
             let stack = UIStackView(arrangedSubviews: [
-                titleLbl, subLbl, targetField, phoneticHintLabel, sampleBtn,
-                micBtn, heardLabel, scoreBadgeLabel, wordsResultView, summaryLabel
+                headerRow, subLbl, viCard, targetRow, targetMeaningLabel,
+                phoneticHintLabel, sampleBtn, micBtn, heardLabel,
+                scoreBadgeLabel, wordsResultView, summaryLabel
             ])
             stack.axis = .vertical
             stack.spacing = 10
             stack.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(stack)
+
+            scrollView.keyboardDismissMode = .interactive
+            scrollView.translatesAutoresizingMaskIntoConstraints = false
+            scrollView.addSubview(stack)
+            view.addSubview(scrollView)
+
+            toastLabel.backgroundColor = UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.95)
+            toastLabel.textColor = .white
+            toastLabel.font = UIFont.systemFont(ofSize: 13, weight: .bold)
+            toastLabel.textAlignment = .center
+            toastLabel.layer.cornerRadius = 16
+            toastLabel.clipsToBounds = true
+            toastLabel.alpha = 0
+            toastLabel.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(toastLabel)
 
             let g = view.safeAreaLayoutGuide
             NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: g.topAnchor, constant: 18),
-                stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-                stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-                stack.bottomAnchor.constraint(lessThanOrEqualTo: g.bottomAnchor, constant: -14)
+                scrollView.topAnchor.constraint(equalTo: g.topAnchor),
+                scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                scrollView.bottomAnchor.constraint(equalTo: g.bottomAnchor),
+
+                stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 14),
+                stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
+                stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
+                stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -20),
+
+                toastLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                toastLabel.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -16),
+                toastLabel.heightAnchor.constraint(equalToConstant: 32),
+                toastLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 170)
             ])
 
-            refreshPhoneticHint()
+            if let saved = SavedSentenceStore.shared.find(english: initialTarget) {
+                currentVietnameseMeaning = saved.vietnamese
+            }
+            refreshTargetState()
+            refreshSavedCount()
             wireSpeechCallbacks()
         }
 
-        private func refreshPhoneticHint() {
+        private func buildViToEnCard() -> UIView {
+            let card = UIView()
+            card.backgroundColor = HTTheme.surface
+            card.layer.cornerRadius = 12
+            card.layer.borderWidth = 1
+            card.layer.borderColor = HTTheme.border.cgColor
+
+            viToggleBtn.setTitle("🇻🇳 → 🇺🇸 Dịch nhanh Việt sang Anh  ▾", for: .normal)
+            viToggleBtn.setTitleColor(HTTheme.skyCyan, for: .normal)
+            viToggleBtn.contentHorizontalAlignment = .leading
+            viToggleBtn.titleLabel?.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
+            viToggleBtn.addTarget(self, action: #selector(onToggleViCardTapped), for: .touchUpInside)
+
+            viInputField.placeholder = "Gõ câu tiếng Việt muốn nói..."
+            viInputField.textColor = HTTheme.textPrimary
+            viInputField.backgroundColor = HTTheme.bgPrimary
+            viInputField.layer.cornerRadius = 8
+            viInputField.layer.borderWidth = 1
+            viInputField.layer.borderColor = HTTheme.border.cgColor
+            viInputField.font = UIFont.systemFont(ofSize: 14, weight: .medium)
+            viInputField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+            viInputField.leftViewMode = .always
+            viInputField.clearButtonMode = .always
+            viInputField.returnKeyType = .done
+            viInputField.delegate = self
+            viInputField.heightAnchor.constraint(equalToConstant: 38).isActive = true
+
+            viTranslateBtn.setTitle("Dịch sang tiếng Anh", for: .normal)
+            viTranslateBtn.setTitleColor(.white, for: .normal)
+            viTranslateBtn.titleLabel?.font = UIFont.systemFont(ofSize: 13.5, weight: .bold)
+            viTranslateBtn.backgroundColor = HTTheme.htBlue
+            viTranslateBtn.layer.cornerRadius = 8
+            viTranslateBtn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            viTranslateBtn.addTarget(self, action: #selector(onTranslateViTapped), for: .touchUpInside)
+
+            viSpinner.color = HTTheme.skyCyan
+            viSpinner.hidesWhenStopped = true
+
+            let translateRow = UIStackView(arrangedSubviews: [viTranslateBtn, viSpinner])
+            translateRow.axis = .horizontal
+            translateRow.spacing = 8
+            translateRow.alignment = .center
+
+            viStatusLabel.textColor = HTTheme.coral
+            viStatusLabel.font = UIFont.systemFont(ofSize: 12, weight: .medium)
+            viStatusLabel.numberOfLines = 0
+            viStatusLabel.isHidden = true
+
+            viResultCard.backgroundColor = HTTheme.bgPrimary
+            viResultCard.layer.cornerRadius = 8
+            viResultCard.layer.borderWidth = 1
+            viResultCard.layer.borderColor = HTTheme.htBlue.withAlphaComponent(0.5).cgColor
+            viResultCard.isHidden = true
+
+            viResultEnLabel.textColor = HTTheme.textPrimary
+            viResultEnLabel.font = UIFont.systemFont(ofSize: 14.5, weight: .bold)
+            viResultEnLabel.numberOfLines = 0
+
+            viUseBtn.setTitle("🎯 Đưa vào luyện", for: .normal)
+            viUseBtn.setTitleColor(HTTheme.greenLive, for: .normal)
+            viUseBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+            viUseBtn.backgroundColor = HTTheme.surface
+            viUseBtn.layer.cornerRadius = 8
+            viUseBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            viUseBtn.addTarget(self, action: #selector(onUseTranslatedTapped), for: .touchUpInside)
+
+            viSaveBtn.setTitle("⭐ Lưu câu", for: .normal)
+            viSaveBtn.setTitleColor(HTTheme.amber, for: .normal)
+            viSaveBtn.titleLabel?.font = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+            viSaveBtn.backgroundColor = HTTheme.surface
+            viSaveBtn.layer.cornerRadius = 8
+            viSaveBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            viSaveBtn.addTarget(self, action: #selector(onSaveTranslatedTapped), for: .touchUpInside)
+
+            let resActions = UIStackView(arrangedSubviews: [viUseBtn, viSaveBtn])
+            resActions.axis = .horizontal
+            resActions.spacing = 8
+            resActions.distribution = .fillEqually
+
+            let resStack = UIStackView(arrangedSubviews: [viResultEnLabel, resActions])
+            resStack.axis = .vertical
+            resStack.spacing = 8
+            resStack.translatesAutoresizingMaskIntoConstraints = false
+            viResultCard.addSubview(resStack)
+            NSLayoutConstraint.activate([
+                resStack.topAnchor.constraint(equalTo: viResultCard.topAnchor, constant: 10),
+                resStack.leadingAnchor.constraint(equalTo: viResultCard.leadingAnchor, constant: 10),
+                resStack.trailingAnchor.constraint(equalTo: viResultCard.trailingAnchor, constant: -10),
+                resStack.bottomAnchor.constraint(equalTo: viResultCard.bottomAnchor, constant: -10)
+            ])
+
+            viCardBody.axis = .vertical
+            viCardBody.spacing = 8
+            viCardBody.addArrangedSubview(viInputField)
+            viCardBody.addArrangedSubview(translateRow)
+            viCardBody.addArrangedSubview(viStatusLabel)
+            viCardBody.addArrangedSubview(viResultCard)
+
+            let cardStack = UIStackView(arrangedSubviews: [viToggleBtn, viCardBody])
+            cardStack.axis = .vertical
+            cardStack.spacing = 8
+            cardStack.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(cardStack)
+            NSLayoutConstraint.activate([
+                cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+                cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+                cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+                cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10)
+            ])
+            return card
+        }
+
+        private func refreshTargetState() {
             let txt = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if txt.isEmpty {
                 phoneticHintLabel.text = "🗣 Chế độ tự do: nói câu bất kỳ để xem máy nghe ra đúng không."
                 sampleBtn.isEnabled = false
                 sampleBtn.alpha = 0.5
+                saveSentenceBtn.isEnabled = false
+                saveSentenceBtn.alpha = 0.5
+                saveSentenceBtn.setImage(UIImage(systemName: "bookmark"), for: .normal)
+                saveSentenceBtn.tintColor = HTTheme.textMuted
+                targetMeaningLabel.isHidden = true
             } else {
                 let phon = PhoneticHelper.shared.pronounceEnglishSentence(txt)
                 phoneticHintLabel.text = phon.isEmpty ? "" : "🗣 Đọc: \(phon)"
                 sampleBtn.isEnabled = true
                 sampleBtn.alpha = 1.0
+                saveSentenceBtn.isEnabled = true
+                saveSentenceBtn.alpha = 1.0
+                let isSaved = SavedSentenceStore.shared.contains(english: txt)
+                saveSentenceBtn.setImage(UIImage(systemName: isSaved ? "bookmark.fill" : "bookmark"), for: .normal)
+                saveSentenceBtn.tintColor = isSaved ? HTTheme.amber : HTTheme.textPrimary
+                if !currentVietnameseMeaning.isEmpty {
+                    targetMeaningLabel.text = "🇻🇳 Nghĩa: \(currentVietnameseMeaning)"
+                    targetMeaningLabel.isHidden = false
+                } else {
+                    targetMeaningLabel.isHidden = true
+                }
             }
+        }
+
+        private func refreshSavedCount() {
+            let count = SavedSentenceStore.shared.loadAll().count
+            savedListBtn.setTitle("📚 Câu đã lưu (\(count))", for: .normal)
+        }
+
+        private func showToast(_ message: String, isWarning: Bool = false) {
+            toastLabel.text = "  \(message)  "
+            toastLabel.backgroundColor = isWarning
+                ? HTTheme.coral.withAlphaComponent(0.95)
+                : UIColor(red: 16/255, green: 185/255, blue: 129/255, alpha: 0.95)
+            toastLabel.alpha = 1.0
+            UIView.animate(withDuration: 0.35, delay: 1.5, options: [.curveEaseOut]) { [weak self] in
+                self?.toastLabel.alpha = 0
+            }
+        }
+
+        private func saveSentenceWithFeedback(english: String, vietnamese: String) {
+            let cleanEn = english.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanEn.isEmpty else {
+                showToast("⚠ Hãy nhập câu tiếng Anh trước", isWarning: true)
+                return
+            }
+            let already = SavedSentenceStore.shared.contains(english: cleanEn)
+            SavedSentenceStore.shared.save(english: cleanEn, vietnamese: vietnamese)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            refreshTargetState()
+            refreshSavedCount()
+            showToast(already ? "✓ Đã cập nhật mẫu câu" : "✓ Đã lưu mẫu câu")
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            if textField === viInputField {
+                onTranslateViTapped()
+            } else {
+                textField.resignFirstResponder()
+            }
+            return true
         }
 
         private func wireSpeechCallbacks() {
@@ -2902,8 +3155,92 @@ extension MainViewController {
             }
         }
 
+        @objc private func onToggleViCardTapped() {
+            isViCardExpanded.toggle()
+            viCardBody.isHidden = !isViCardExpanded
+            viToggleBtn.setTitle(
+                isViCardExpanded
+                    ? "🇻🇳 → 🇺🇸 Dịch nhanh Việt sang Anh  ▾"
+                    : "🇻🇳 → 🇺🇸 Dịch nhanh Việt sang Anh  ▸",
+                for: .normal
+            )
+        }
+
+        @objc private func onTranslateViTapped() {
+            let viText = (viInputField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !viText.isEmpty else {
+                viStatusLabel.text = "⚠ Hãy nhập câu tiếng Việt trước khi dịch."
+                viStatusLabel.isHidden = false
+                return
+            }
+            view.endEditing(true)
+            viStatusLabel.isHidden = true
+            viTranslateBtn.isEnabled = false
+            viTranslateBtn.alpha = 0.65
+            viSpinner.startAnimating()
+
+            TranslationManager.shared.translateVietnameseToEnglish(viText) { [weak self] translated in
+                guard let self = self else { return }
+                self.viSpinner.stopAnimating()
+                self.viTranslateBtn.isEnabled = true
+                self.viTranslateBtn.alpha = 1.0
+                guard let en = translated, !en.isEmpty else {
+                    self.viStatusLabel.text = "⚠ Không dịch được lúc này (kiểm tra mạng hoặc thử lại sau)."
+                    self.viStatusLabel.isHidden = false
+                    return
+                }
+                self.lastTranslatedVi = viText
+                self.lastTranslatedEn = en
+                self.viResultEnLabel.text = "🇺🇸 \(en)"
+                self.viResultCard.isHidden = false
+            }
+        }
+
+        @objc private func onUseTranslatedTapped() {
+            guard !lastTranslatedEn.isEmpty else { return }
+            targetField.text = lastTranslatedEn
+            currentVietnameseMeaning = lastTranslatedVi
+            refreshTargetState()
+            view.endEditing(true)
+            showToast("✓ Đã đưa câu vào khung luyện")
+        }
+
+        @objc private func onSaveTranslatedTapped() {
+            saveSentenceWithFeedback(english: lastTranslatedEn, vietnamese: lastTranslatedVi)
+        }
+
+        @objc private func onSaveCurrentSentenceTapped() {
+            let en = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            saveSentenceWithFeedback(english: en, vietnamese: currentVietnameseMeaning)
+        }
+
+        @objc private func onSavedListTapped() {
+            let vc = SavedSentencesViewController()
+            vc.onSelectSentence = { [weak self] item in
+                guard let self = self else { return }
+                self.targetField.text = item.english
+                self.currentVietnameseMeaning = item.vietnamese
+                self.refreshTargetState()
+                self.refreshSavedCount()
+                self.showToast("✓ Đã nạp mẫu câu")
+            }
+            vc.onListChanged = { [weak self] in
+                self?.refreshTargetState()
+                self?.refreshSavedCount()
+            }
+            let nav = UINavigationController(rootViewController: vc)
+            nav.modalPresentationStyle = .pageSheet
+            present(nav, animated: true)
+        }
+
         @objc private func onTargetChanged() {
-            refreshPhoneticHint()
+            let txt = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if let saved = SavedSentenceStore.shared.find(english: txt) {
+                currentVietnameseMeaning = saved.vietnamese
+            } else if txt.caseInsensitiveCompare(lastTranslatedEn) != .orderedSame {
+                currentVietnameseMeaning = ""
+            }
+            refreshTargetState()
         }
 
         @objc private func onSampleTapped() {
@@ -2955,6 +3292,9 @@ extension MainViewController {
             heardLabel.text = text.isEmpty ? "Máy nghe được: (im lặng)" : "Máy nghe được: \"\(text)\""
 
             let target = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !target.isEmpty && SavedSentenceStore.shared.contains(english: target) {
+                SavedSentenceStore.shared.incrementPracticeCount(english: target)
+            }
             let report = PronunciationEvaluator.evaluate(target: target, heardText: text, segments: segments)
 
             scoreBadgeLabel.isHidden = false
