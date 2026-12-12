@@ -40,7 +40,6 @@ final class MainViewController: UIViewController {
     private final class TranscriptCardView: UIView {
         let turnId: UUID
         private let speakerTag: String
-        private let speakerLabel: UILabel
         private let copyButton: UIButton
         private let practiceButton: UIButton
         private var currentEnglishText: String
@@ -51,8 +50,11 @@ final class MainViewController: UIViewController {
         private let viLabel: UILabel?
         private let viFont: UIFont
         private let viColor: UIColor
-        private let bubble = UIView()
-        private let isRightBubble: Bool
+
+        private static let pipGold = UIColor(red: 251 / 255.0, green: 191 / 255.0, blue: 36 / 255.0, alpha: 1.0)
+        private static let pipMuted = UIColor(white: 0.62, alpha: 1.0)
+        private static let pipPillBg = UIColor.white.withAlphaComponent(0.10)
+        private static let pipDivider = UIColor.white.withAlphaComponent(0.10)
 
         init(
             turn: TranscriptTurn,
@@ -64,66 +66,44 @@ final class MainViewController: UIViewController {
             onPracticeEnglish: ((String) -> Void)? = nil
         ) {
             self.turnId = turn.id
-            self.isRightBubble = turn.speakerTag.hasSuffix("B") || turn.speakerTag.hasPrefix("Bạn")
             self.speakerTag = turn.speakerTag
             self.currentEnglishText = turn.english
             self.copyableText = turn.copyableEnglish
             self.onCopiedEnglish = onCopiedEnglish
             self.onPracticeEnglish = onPracticeEnglish
-            self.viFont = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 15.5 : 14, weight: .medium)
-            self.viColor = HTTheme.skyCyan
+            self.viFont = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 16 : 14.5, weight: .medium)
+            self.viColor = Self.pipGold
 
             var createdViLabel: UILabel?
             var createdEnTextView: UITextView?
             let col = UIStackView()
             col.axis = .vertical
-            col.spacing = 4
+            col.spacing = 3
             col.translatesAutoresizingMaskIntoConstraints = false
 
-            let topMeta = UIStackView()
-            topMeta.axis = .horizontal
-            topMeta.alignment = .center
-            topMeta.spacing = 6
-
-            let dot = UIView()
-            dot.backgroundColor = turn.accentColor
-            dot.layer.cornerRadius = 4
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            dot.widthAnchor.constraint(equalToConstant: 8).isActive = true
-            dot.heightAnchor.constraint(equalToConstant: 8).isActive = true
-
-            let speakerLbl = UILabel()
-            speakerLbl.text = "\(turn.speakerTag) • \(sourceBadge)"
-            speakerLbl.textColor = HTTheme.textMuted
-            speakerLbl.font = UIFont.systemFont(ofSize: 10.5, weight: .semibold)
-            speakerLbl.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            self.speakerLabel = speakerLbl
-
             let copyBtn = UIButton(type: .system)
-            copyBtn.setTitle("📋 Copy Anh", for: .normal)
+            copyBtn.setTitle("📋 Copy", for: .normal)
             copyBtn.setTitleColor(HTTheme.skyCyan, for: .normal)
             copyBtn.titleLabel?.font = UIFont.systemFont(ofSize: 10.5, weight: .bold)
-            copyBtn.backgroundColor = HTTheme.elevated
+            copyBtn.backgroundColor = Self.pipPillBg
             copyBtn.layer.cornerRadius = 7
-            copyBtn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+            copyBtn.contentEdgeInsets = UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
             copyBtn.isHidden = (turn.copyableEnglish?.isEmpty ?? true)
             self.copyButton = copyBtn
 
             let practiceBtn = UIButton(type: .system)
             practiceBtn.setTitle("🎯 Đọc", for: .normal)
-            practiceBtn.setTitleColor(HTTheme.amber, for: .normal)
+            practiceBtn.setTitleColor(Self.pipGold, for: .normal)
             practiceBtn.titleLabel?.font = UIFont.systemFont(ofSize: 10.5, weight: .bold)
-            practiceBtn.backgroundColor = HTTheme.elevated
+            practiceBtn.backgroundColor = Self.pipPillBg
             practiceBtn.layer.cornerRadius = 7
-            practiceBtn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+            practiceBtn.contentEdgeInsets = UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
             practiceBtn.isHidden = turn.english.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            practiceBtn.setContentHuggingPriority(.required, for: .horizontal)
+            practiceBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+            copyBtn.setContentHuggingPriority(.required, for: .horizontal)
+            copyBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
             self.practiceButton = practiceBtn
-
-            topMeta.addArrangedSubview(dot)
-            topMeta.addArrangedSubview(speakerLbl)
-            topMeta.addArrangedSubview(practiceBtn)
-            topMeta.addArrangedSubview(copyBtn)
-            col.addArrangedSubview(topMeta)
 
             let cardParagraph = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
 
@@ -139,8 +119,8 @@ final class MainViewController: UIViewController {
                 enTv.attributedText = NSAttributedString(
                     string: PiPCaptionContentViewController.normalizeWrappableText(turn.english),
                     attributes: [
-                        .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
-                        .foregroundColor: HTTheme.textPrimary,
+                        .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+                        .foregroundColor: UIColor.white,
                         .paragraphStyle: cardParagraph
                     ]
                 )
@@ -167,34 +147,38 @@ final class MainViewController: UIViewController {
             copyBtn.addTarget(self, action: #selector(onCopyEnglishTapped), for: .touchUpInside)
             practiceBtn.addTarget(self, action: #selector(onPracticeEnglishTapped), for: .touchUpInside)
 
-            // Chat-bubble layout: speaker A on the left, speaker B on the right
-            backgroundColor = .clear
-            bubble.translatesAutoresizingMaskIntoConstraints = false
-            bubble.backgroundColor = isRightBubble ? HTTheme.bubbleMine : HTTheme.surface
-            bubble.layer.cornerRadius = 16
-            bubble.layer.borderWidth = 1
-            bubble.layer.maskedCorners = isRightBubble
-                ? [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner]
-                : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMinYCorner]
-            addSubview(bubble)
-            bubble.addSubview(col)
-            var bubbleConstraints: [NSLayoutConstraint] = [
-                bubble.topAnchor.constraint(equalTo: topAnchor),
-                bubble.bottomAnchor.constraint(equalTo: bottomAnchor),
-                col.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9),
-                col.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -9),
-                col.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 12),
-                col.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -12)
-            ]
-            if isRightBubble {
-                bubbleConstraints.append(bubble.trailingAnchor.constraint(equalTo: trailingAnchor))
-                bubbleConstraints.append(bubble.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 40))
-            } else {
-                bubbleConstraints.append(bubble.leadingAnchor.constraint(equalTo: leadingAnchor))
-                bubbleConstraints.append(bubble.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -40))
-            }
-            NSLayoutConstraint.activate(bubbleConstraints)
-            refreshBubbleBorder()
+            // Compact PiP-style row: black background, white English + gold Vietnamese, compact action pills on top-right
+            backgroundColor = .black
+
+            let actionsStack = UIStackView(arrangedSubviews: [practiceBtn, copyBtn])
+            actionsStack.axis = .vertical
+            actionsStack.alignment = .trailing
+            actionsStack.spacing = 4
+            actionsStack.translatesAutoresizingMaskIntoConstraints = false
+
+            let rowStack = UIStackView(arrangedSubviews: [col, actionsStack])
+            rowStack.axis = .horizontal
+            rowStack.alignment = .top
+            rowStack.spacing = 8
+            rowStack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(rowStack)
+
+            let divider = UIView()
+            divider.backgroundColor = Self.pipDivider
+            divider.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(divider)
+
+            NSLayoutConstraint.activate([
+                rowStack.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+                rowStack.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -8),
+                rowStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+                rowStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+
+                divider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+                divider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+                divider.bottomAnchor.constraint(equalTo: bottomAnchor),
+                divider.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale)
+            ])
             updateVietnamese(turn.vietnamese, isDraft: turn.isDraft)
         }
 
@@ -202,26 +186,12 @@ final class MainViewController: UIViewController {
             fatalError("init(coder:) has not been implemented")
         }
 
-        private func refreshBubbleBorder() {
-            bubble.layer.borderColor = HTTheme.border.resolvedColor(with: traitCollection).cgColor
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            refreshBubbleBorder()
-        }
-
-        override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-            super.traitCollectionDidChange(previousTraitCollection)
-            refreshBubbleBorder()
-        }
-
         @objc private func onCopyEnglishTapped() {
             guard let text = copyableText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
             UIPasteboard.general.string = text
             copyButton.setTitle("✓ Đã copy", for: .normal)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-                self?.copyButton.setTitle("📋 Copy Anh", for: .normal)
+                self?.copyButton.setTitle("📋 Copy", for: .normal)
             }
             onCopiedEnglish?(text)
         }
@@ -235,7 +205,6 @@ final class MainViewController: UIViewController {
         func updateSourceAndTranslation(sourceText: String, vietnamese: String, sourceBadge: String, copyableEnglish: String? = nil, isDraft: Bool = false) {
             currentEnglishText = sourceText
             practiceButton.isHidden = sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            speakerLabel.text = "\(speakerTag) • \(sourceBadge)"
             if let ce = copyableEnglish {
                 copyableText = ce
                 copyButton.isHidden = ce.isEmpty
@@ -245,8 +214,8 @@ final class MainViewController: UIViewController {
                 enTv.attributedText = NSAttributedString(
                     string: PiPCaptionContentViewController.normalizeWrappableText(sourceText),
                     attributes: [
-                        .font: UIFont.systemFont(ofSize: 14.5, weight: .semibold),
-                        .foregroundColor: HTTheme.textPrimary,
+                        .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+                        .foregroundColor: UIColor.white,
                         .paragraphStyle: cardParagraph
                     ]
                 )
@@ -263,7 +232,7 @@ final class MainViewController: UIViewController {
             let display = isPending
                 ? "🇻🇳 Đang dịch..."
                 : (alreadyTagged ? "\(isDraft ? "✎ " : "")\(body)" : "🇻🇳 \(isDraft ? "✎ " : "")\(body)")
-            let color = isPending ? HTTheme.textMuted : viColor
+            let color = isPending ? Self.pipMuted : viColor
             let style = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
             viLbl.attributedText = NSAttributedString(
                 string: display,
@@ -413,11 +382,19 @@ final class MainViewController: UIViewController {
 
     private let previewContainer: UIView = {
         let v = UIView()
-        v.backgroundColor = HTTheme.surface
+        v.backgroundColor = .black
         v.layer.cornerRadius = 16
         v.layer.borderWidth = 1
-        v.layer.borderColor = HTTheme.htBlue.withAlphaComponent(0.45).cgColor
+        v.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
         v.clipsToBounds = true
+        v.translatesAutoresizingMaskIntoConstraints = false
+        return v
+    }()
+
+    /// Dedicated host layer behind previewImageView so iOS's active-PiP watermark ("This video is playing in picture in picture.") stays covered.
+    private let pipSampleHostView: UIView = {
+        let v = UIView()
+        v.backgroundColor = .black
         v.translatesAutoresizingMaskIntoConstraints = false
         return v
     }()
@@ -425,7 +402,7 @@ final class MainViewController: UIViewController {
     private let previewImageView: UIImageView = {
         let iv = UIImageView()
         iv.contentMode = .scaleAspectFit
-        iv.backgroundColor = .clear
+        iv.backgroundColor = .black
         iv.isUserInteractionEnabled = true
         iv.translatesAutoresizingMaskIntoConstraints = false
         return iv
@@ -843,10 +820,10 @@ final class MainViewController: UIViewController {
     // Voice Room Bilingual Stream
     private let transcriptScroll: UIScrollView = {
         let sv = UIScrollView()
-        sv.backgroundColor = HTTheme.bgPrimary
-        sv.layer.cornerRadius = 12
+        sv.backgroundColor = .black
+        sv.layer.cornerRadius = 14
         sv.layer.borderWidth = 1
-        sv.layer.borderColor = HTTheme.border.cgColor
+        sv.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
         sv.translatesAutoresizingMaskIntoConstraints = false
         return sv
     }()
@@ -854,7 +831,7 @@ final class MainViewController: UIViewController {
     private let transcriptStack: UIStackView = {
         let s = UIStackView()
         s.axis = .vertical
-        s.spacing = 8
+        s.spacing = 0
         s.translatesAutoresizingMaskIntoConstraints = false
         return s
     }()
@@ -941,8 +918,8 @@ final class MainViewController: UIViewController {
 
     private func refreshThemeLayers() {
         let tc = traitCollection
-        previewContainer.layer.borderColor = HTTheme.htBlue.withAlphaComponent(0.45).cgColor
-        transcriptScroll.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
+        previewContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        transcriptScroll.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
         langButton.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
         pttButton.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
         wordTooltipBar.layer.borderColor = HTTheme.htBlue.withAlphaComponent(0.4).cgColor
@@ -1194,8 +1171,15 @@ final class MainViewController: UIViewController {
             view.addSubview($0)
         }
 
+        previewContainer.addSubview(pipSampleHostView)
         previewContainer.addSubview(previewImageView)
+        previewImageView.layer.zPosition = 100
         NSLayoutConstraint.activate([
+            pipSampleHostView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
+            pipSampleHostView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
+            pipSampleHostView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
+            pipSampleHostView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
+
             previewImageView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
             previewImageView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
             previewImageView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
@@ -1263,7 +1247,7 @@ final class MainViewController: UIViewController {
     }
 
     private func wireLogic() {
-        PiPManager.shared.setupPiP(with: previewContainer, previewImageView: previewImageView)
+        PiPManager.shared.setupPiP(with: pipSampleHostView, previewImageView: previewImageView)
         SpeechManager.shared.isPiPActiveProvider = { PiPManager.shared.isPiPActive }
         NotificationCenter.default.addObserver(
             forName: .htTriggerVietnamesePttFromIntent,
