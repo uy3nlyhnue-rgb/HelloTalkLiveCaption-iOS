@@ -296,30 +296,30 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertFalse(vc.isScrollToLatestVisible)
         XCTAssertGreaterThan(vc.transcriptMaxOffsetY, 80)
 
-        // Simulate user scrolling up to read an earlier line
-        let savedOffsetY: CGFloat = 45
+        // Simulate user scrolling down to read an older line
+        let savedOffsetY: CGFloat = 80
         vc.simulateUserScrollTranscript(toOffsetY: savedOffsetY)
         XCTAssertTrue(vc.isTranscriptAutoScrollPaused)
         XCTAssertTrue(vc.isScrollToLatestVisible)
         XCTAssertEqual(vc.transcriptContentOffsetY, savedOffsetY, accuracy: 1.0)
 
-        // Updating an older card ABOVE the viewport must shift contentOffset by its height delta so visible text stays anchored,
-        // and updating a card BELOW the viewport must leave contentOffset unchanged!
+        // Updating an older card BELOW the viewport (turnIds.first is oldest at the bottom) must leave contentOffset unchanged
         let preBelowOffset = vc.transcriptContentOffsetY
-        vc.updateTranscriptTurnTranslation(turnId: turnIds.last!, vietnamese: "Bản dịch mới dài hơn cho lượt cuối cùng ở dưới cùng vùng hiển thị để kiểm tra không nhảy dòng đang đọc.")
+        vc.updateTranscriptTurnTranslation(turnId: turnIds.first!, vietnamese: "Bản dịch mới dài hơn cho lượt cũ nhất ở dưới cùng vùng hiển thị để kiểm tra không nhảy dòng đang đọc.")
         XCTAssertEqual(vc.transcriptContentOffsetY, preBelowOffset, accuracy: 1.5)
         XCTAssertTrue(vc.isTranscriptAutoScrollPaused)
 
-        // Adding a new turn at bottom while scrolled up must NOT jump to bottom
+        // Adding a new turn at TOP while scrolled down must preserve the reading anchor (shift offset down by the new card's height) and keep button visible
         let _ = vc.appendTranscriptTurn(
             english: "Turn 13: New incoming sentence while reading old lines.",
             vietnamese: "...",
             animatedScroll: false
         )
-        XCTAssertEqual(vc.transcriptContentOffsetY, preBelowOffset, accuracy: 1.5)
+        XCTAssertGreaterThan(vc.transcriptContentOffsetY, preBelowOffset + 20)
+        XCTAssertTrue(vc.isTranscriptAutoScrollPaused)
         XCTAssertTrue(vc.isScrollToLatestVisible)
 
-        // Tapping "Về dòng mới nhất" re-pins to bottom and hides the button
+        // Tapping "⬆️ Mới nhất" re-pins to top and hides the button
         vc.onScrollToLatestTapped()
         XCTAssertFalse(vc.isTranscriptAutoScrollPaused)
         XCTAssertFalse(vc.isScrollToLatestVisible)

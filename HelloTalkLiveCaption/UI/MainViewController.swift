@@ -275,13 +275,12 @@ final class MainViewController: UIViewController {
     private var lastCommittedVi: String?
     private var historyTurns: [TranscriptTurn] = []
     private var cardViewsByTurnId: [UUID: TranscriptCardView] = [:]
-    private var isTranscriptPinnedToBottom = true
+    private var isTranscriptPinnedToTop = true
     private var isProgrammaticTranscriptScroll = false
-    private let bottomSnapThreshold: CGFloat = 28
+    private let topSnapThreshold: CGFloat = 28
     private var lastTranscriptScrollBoundsSize: CGSize = .zero
-    private var previewHeightConstraint: NSLayoutConstraint?
 
-    var isTranscriptAutoScrollPaused: Bool { !isTranscriptPinnedToBottom }
+    var isTranscriptAutoScrollPaused: Bool { !isTranscriptPinnedToTop }
     var isScrollToLatestVisible: Bool { !scrollToLatestButton.isHidden }
     var transcriptContentOffsetY: CGFloat { transcriptScroll.contentOffset.y }
     var transcriptMaxOffsetY: CGFloat {
@@ -380,32 +379,14 @@ final class MainViewController: UIViewController {
         return b
     }()
 
-    private let previewContainer: UIView = {
-        let v = UIView()
-        v.backgroundColor = .black
-        v.layer.cornerRadius = 16
-        v.layer.borderWidth = 1
-        v.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
-        v.clipsToBounds = true
-        v.translatesAutoresizingMaskIntoConstraints = false
-        return v
-    }()
-
-    /// Dedicated host layer behind previewImageView so iOS's active-PiP watermark ("This video is playing in picture in picture.") stays covered.
+    /// Hidden 1x1 host view so AVPictureInPictureController stays active without taking visible space.
     private let pipSampleHostView: UIView = {
         let v = UIView()
         v.backgroundColor = .black
+        v.alpha = 0.01
+        v.isUserInteractionEnabled = false
         v.translatesAutoresizingMaskIntoConstraints = false
         return v
-    }()
-
-    private let previewImageView: UIImageView = {
-        let iv = UIImageView()
-        iv.contentMode = .scaleAspectFit
-        iv.backgroundColor = .black
-        iv.isUserInteractionEnabled = true
-        iv.translatesAutoresizingMaskIntoConstraints = false
-        return iv
     }()
 
     // Audio Source Bar (Mic iPhone A2DP / Mic Bluetooth / Broadcast Nội Bộ + Picker)
@@ -748,7 +729,7 @@ final class MainViewController: UIViewController {
 
     private let scrollToLatestButton: UIButton = {
         let b = UIButton(type: .system)
-        b.setTitle("↓ Về dòng mới nhất", for: .normal)
+        b.setTitle("⬆️ Mới nhất", for: .normal)
         b.setTitleColor(.white, for: .normal)
         b.backgroundColor = HTTheme.htBlue.withAlphaComponent(0.96)
         b.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .bold)
@@ -918,7 +899,6 @@ final class MainViewController: UIViewController {
 
     private func refreshThemeLayers() {
         let tc = traitCollection
-        previewContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
         transcriptScroll.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
         langButton.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
         pttButton.layer.borderColor = HTTheme.border.resolvedColor(with: tc).cgColor
@@ -973,12 +953,11 @@ final class MainViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        updatePreviewContainerHeight()
         let currentSize = transcriptScroll.bounds.size
         guard currentSize.width > 0 && currentSize.height > 0 else { return }
         if lastTranscriptScrollBoundsSize != .zero && currentSize != lastTranscriptScrollBoundsSize {
-            if isTranscriptPinnedToBottom {
-                scrollTranscriptToBottom(animated: false)
+            if isTranscriptPinnedToTop {
+                scrollTranscriptToTop(animated: false)
             } else {
                 let maxY = transcriptMaxOffsetY
                 if transcriptScroll.contentOffset.y > maxY {
@@ -1084,7 +1063,6 @@ final class MainViewController: UIViewController {
         } else {
             PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
         }
-        updatePreviewContainerHeight()
         PiPManager.shared.contentVC.applyOpacity(pipOpacity)
         PiPManager.shared.contentVC.applyTheme(themeIndex)
         PiPManager.shared.contentVC.setDisplayMode(displayMode)
@@ -1167,42 +1145,25 @@ final class MainViewController: UIViewController {
         actionRow.addArrangedSubview(toggleButton)
         actionRow.addArrangedSubview(pttButton)
 
-        [headerStack, previewContainer, controlsStack, transcriptScroll, scrollToLatestButton, pttBannerLabel, actionRow].forEach {
+        [pipSampleHostView, headerStack, controlsStack, transcriptScroll, scrollToLatestButton, pttBannerLabel, actionRow].forEach {
             view.addSubview($0)
         }
-
-        previewContainer.addSubview(pipSampleHostView)
-        previewContainer.addSubview(previewImageView)
-        previewImageView.layer.zPosition = 100
-        NSLayoutConstraint.activate([
-            pipSampleHostView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
-            pipSampleHostView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
-            pipSampleHostView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
-            pipSampleHostView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor),
-
-            previewImageView.topAnchor.constraint(equalTo: previewContainer.topAnchor),
-            previewImageView.bottomAnchor.constraint(equalTo: previewContainer.bottomAnchor),
-            previewImageView.leadingAnchor.constraint(equalTo: previewContainer.leadingAnchor),
-            previewImageView.trailingAnchor.constraint(equalTo: previewContainer.trailingAnchor)
-        ])
 
         transcriptScroll.addSubview(transcriptStack)
         quickReplyScroll.addSubview(quickReplyStack)
 
         let g = view.safeAreaLayoutGuide
-        let previewHeight = previewContainer.heightAnchor.constraint(equalToConstant: 159)
-        previewHeightConstraint = previewHeight
         NSLayoutConstraint.activate([
+            pipSampleHostView.topAnchor.constraint(equalTo: g.topAnchor),
+            pipSampleHostView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            pipSampleHostView.widthAnchor.constraint(equalToConstant: 1),
+            pipSampleHostView.heightAnchor.constraint(equalToConstant: 1),
+
             headerStack.topAnchor.constraint(equalTo: g.topAnchor, constant: 6),
             headerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             headerStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
-            previewContainer.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 8),
-            previewContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
-            previewContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
-            previewHeight,
-
-            controlsStack.topAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: 6),
+            controlsStack.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 8),
             controlsStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             controlsStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
 
@@ -1221,7 +1182,7 @@ final class MainViewController: UIViewController {
             transcriptScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 105),
 
             scrollToLatestButton.trailingAnchor.constraint(equalTo: transcriptScroll.trailingAnchor, constant: -10),
-            scrollToLatestButton.bottomAnchor.constraint(equalTo: transcriptScroll.bottomAnchor, constant: -10),
+            scrollToLatestButton.topAnchor.constraint(equalTo: transcriptScroll.topAnchor, constant: 10),
 
             transcriptStack.topAnchor.constraint(equalTo: transcriptScroll.contentLayoutGuide.topAnchor, constant: 8),
             transcriptStack.leadingAnchor.constraint(equalTo: transcriptScroll.contentLayoutGuide.leadingAnchor, constant: 8),
@@ -1247,7 +1208,7 @@ final class MainViewController: UIViewController {
     }
 
     private func wireLogic() {
-        PiPManager.shared.setupPiP(with: pipSampleHostView, previewImageView: previewImageView)
+        PiPManager.shared.setupPiP(with: pipSampleHostView, previewImageView: nil)
         SpeechManager.shared.isPiPActiveProvider = { PiPManager.shared.isPiPActive }
         NotificationCenter.default.addObserver(
             forName: .htTriggerVietnamesePttFromIntent,
@@ -1322,7 +1283,6 @@ final class MainViewController: UIViewController {
         btnCheckWordPronun.addTarget(self, action: #selector(onCheckWordPronunTapped), for: .touchUpInside)
         btnSaveWord.addTarget(self, action: #selector(onSaveWordTapped), for: .touchUpInside)
         btnCloseTooltip.addTarget(self, action: #selector(onCloseTooltipTapped), for: .touchUpInside)
-        previewImageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handlePreviewWordTap(_:))))
 
         toggleButton.addTarget(self, action: #selector(onToggleLiveTapped), for: .touchUpInside)
         pttButton.addTarget(self, action: #selector(onPttTouchDown), for: .touchDown)
@@ -1803,7 +1763,7 @@ final class MainViewController: UIViewController {
         lastCommittedVi = nil
         currentActiveEn = ""
         currentActiveVi = ""
-        isTranscriptPinnedToBottom = true
+        isTranscriptPinnedToTop = true
         scrollToLatestButton.isHidden = true
         rebuildTranscriptCards()
         PiPManager.shared.contentVC.resetDisplay()
@@ -1818,15 +1778,7 @@ final class MainViewController: UIViewController {
         present(vc, animated: true)
     }
 
-    // MARK: - Word Tap Lookup (PiP Preview & Transcript Cards)
-
-    @objc private func handlePreviewWordTap(_ gesture: UITapGestureRecognizer) {
-        let loc = gesture.location(in: previewImageView)
-        guard let word = PiPManager.shared.contentVC.wordAtPreviewPoint(loc, viewSize: previewImageView.bounds.size) else {
-            return
-        }
-        onWordTapped(word)
-    }
+    // MARK: - Word Tap Lookup (Transcript Cards)
 
     private func speakWordSlowly(_ word: String, languageHint: SourceLanguage? = nil) {
         let clean = word.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2046,7 +1998,7 @@ final class MainViewController: UIViewController {
         copyableEnglish: String? = nil,
         animatedScroll: Bool = true
     ) -> UUID {
-        let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
+        let anchor = isTranscriptPinnedToTop ? nil : captureTranscriptAnchor()
 
         let badge = sourceBadge ?? SpeechManager.shared.currentAutoBadge
         var turn = TranscriptTurn(english: english, vietnamese: vietnamese, accentColor: accentColor, speakerTag: speakerTag)
@@ -2059,7 +2011,7 @@ final class MainViewController: UIViewController {
             let evicted = historyTurns.removeFirst()
             if let evictedCard = cardViewsByTurnId.removeValue(forKey: evicted.id) {
                 if anchor?.card === evictedCard,
-                   let fallbackCard = transcriptStack.arrangedSubviews.dropFirst().first as? TranscriptCardView {
+                   let fallbackCard = transcriptStack.arrangedSubviews.dropLast().last as? TranscriptCardView {
                     let frameInScroll = fallbackCard.convert(fallbackCard.bounds, to: transcriptScroll)
                     let viewportTop = transcriptScroll.contentOffset.y + transcriptScroll.adjustedContentInset.top
                     nextAnchor = TranscriptAnchor(card: fallbackCard, offsetFromViewportTop: frameInScroll.minY - viewportTop)
@@ -2084,15 +2036,15 @@ final class MainViewController: UIViewController {
             }
         )
         cardViewsByTurnId[turn.id] = card
-        transcriptStack.addArrangedSubview(card)
+        transcriptStack.insertArrangedSubview(card, at: 0)
 
         UIView.performWithoutAnimation {
             view.layoutIfNeeded()
             transcriptScroll.layoutIfNeeded()
         }
 
-        if isTranscriptPinnedToBottom {
-            scrollTranscriptToBottom(animated: animatedScroll)
+        if isTranscriptPinnedToTop {
+            scrollTranscriptToTop(animated: animatedScroll)
             scrollToLatestButton.isHidden = true
         } else {
             restoreTranscriptAnchor(nextAnchor)
@@ -2107,15 +2059,15 @@ final class MainViewController: UIViewController {
         historyTurns[idx].isDraft = false
         guard let card = cardViewsByTurnId[turnId] else { return }
 
-        let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
+        let anchor = isTranscriptPinnedToTop ? nil : captureTranscriptAnchor()
         UIView.performWithoutAnimation {
             card.updateVietnamese(vietnamese)
             view.layoutIfNeeded()
             transcriptScroll.layoutIfNeeded()
         }
 
-        if isTranscriptPinnedToBottom {
-            scrollTranscriptToBottom(animated: false)
+        if isTranscriptPinnedToTop {
+            scrollTranscriptToTop(animated: false)
             scrollToLatestButton.isHidden = true
         } else {
             restoreTranscriptAnchor(anchor)
@@ -2141,7 +2093,7 @@ final class MainViewController: UIViewController {
         }
         guard let card = cardViewsByTurnId[turnId] else { return }
 
-        let anchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
+        let anchor = isTranscriptPinnedToTop ? nil : captureTranscriptAnchor()
         UIView.performWithoutAnimation {
             card.updateSourceAndTranslation(
                 sourceText: sourceText,
@@ -2154,8 +2106,8 @@ final class MainViewController: UIViewController {
             transcriptScroll.layoutIfNeeded()
         }
 
-        if isTranscriptPinnedToBottom {
-            scrollTranscriptToBottom(animated: false)
+        if isTranscriptPinnedToTop {
+            scrollTranscriptToTop(animated: false)
             scrollToLatestButton.isHidden = true
         } else {
             restoreTranscriptAnchor(anchor)
@@ -2164,7 +2116,7 @@ final class MainViewController: UIViewController {
     }
 
     private func rebuildTranscriptCards() {
-        let priorAnchor = isTranscriptPinnedToBottom ? nil : captureTranscriptAnchor()
+        let priorAnchor = isTranscriptPinnedToTop ? nil : captureTranscriptAnchor()
         let anchorTurnId = priorAnchor?.card.turnId
         let anchorOffsetY = priorAnchor?.offsetFromViewportTop ?? 0
 
@@ -2174,7 +2126,7 @@ final class MainViewController: UIViewController {
                 transcriptStack.removeArrangedSubview($0)
                 $0.removeFromSuperview()
             }
-            for turn in historyTurns {
+            for turn in historyTurns.reversed() {
                 let card = TranscriptCardView(
                     turn: turn,
                     displayMode: displayMode,
@@ -2196,8 +2148,8 @@ final class MainViewController: UIViewController {
             transcriptScroll.layoutIfNeeded()
         }
 
-        if isTranscriptPinnedToBottom {
-            scrollTranscriptToBottom(animated: false)
+        if isTranscriptPinnedToTop {
+            scrollTranscriptToTop(animated: false)
             scrollToLatestButton.isHidden = true
         } else if let aid = anchorTurnId, let card = cardViewsByTurnId[aid] {
             restoreTranscriptAnchor(TranscriptAnchor(card: card, offsetFromViewportTop: anchorOffsetY))
@@ -2227,9 +2179,8 @@ final class MainViewController: UIViewController {
         applyTranscriptContentOffset(CGPoint(x: 0, y: clampedY), animated: false)
     }
 
-    private func scrollTranscriptToBottom(animated: Bool) {
-        let targetY = transcriptMaxOffsetY
-        applyTranscriptContentOffset(CGPoint(x: 0, y: targetY), animated: animated)
+    private func scrollTranscriptToTop(animated: Bool) {
+        applyTranscriptContentOffset(CGPoint(x: 0, y: 0), animated: animated)
     }
 
     private func applyTranscriptContentOffset(_ offset: CGPoint, animated: Bool) {
@@ -2244,24 +2195,23 @@ final class MainViewController: UIViewController {
         }
     }
 
-    /// Simulates user scrolling transcript programmatically in unit tests using exact bottom-snap rules.
+    /// Simulates user scrolling transcript programmatically in unit tests using exact top-snap rules.
     func simulateUserScrollTranscript(toOffsetY y: CGFloat) {
         let clampedY = min(max(0, y), transcriptMaxOffsetY)
         transcriptScroll.setContentOffset(CGPoint(x: 0, y: clampedY), animated: false)
-        let distFromBottom = transcriptMaxOffsetY - clampedY
-        if transcriptMaxOffsetY <= bottomSnapThreshold || distFromBottom <= bottomSnapThreshold {
-            isTranscriptPinnedToBottom = true
+        if transcriptMaxOffsetY <= topSnapThreshold || clampedY <= topSnapThreshold {
+            isTranscriptPinnedToTop = true
             scrollToLatestButton.isHidden = true
         } else {
-            isTranscriptPinnedToBottom = false
+            isTranscriptPinnedToTop = false
             scrollToLatestButton.isHidden = false
         }
     }
 
     @objc func onScrollToLatestTapped() {
-        isTranscriptPinnedToBottom = true
+        isTranscriptPinnedToTop = true
         scrollToLatestButton.isHidden = true
-        scrollTranscriptToBottom(animated: true)
+        scrollTranscriptToTop(animated: true)
     }
 
     @objc private func handleTranscriptWordTap(_ gesture: UITapGestureRecognizer) {
@@ -2343,20 +2293,6 @@ final class MainViewController: UIViewController {
             pipHeightLabel.text = "Cao:\(Int(pipCustomHeight))"
             PiPManager.shared.contentVC.applySizePreset(pipSizePreset)
         }
-        updatePreviewContainerHeight()
-    }
-
-    private func updatePreviewContainerHeight() {
-        guard let heightConstraint = previewHeightConstraint else { return }
-        let availableWidth = max(view.bounds.width - 28, 280)
-        let logicalSize = PiPManager.shared.contentVC.activeLogicalSize
-        let ratio = logicalSize.height / max(logicalSize.width, 1)
-        let maxPreviewHeight: CGFloat = min(200, max(120, view.bounds.height * 0.25))
-        let targetHeight = min(max(round(availableWidth * ratio), 116), maxPreviewHeight)
-        if abs(heightConstraint.constant - targetHeight) > 0.5 {
-            heightConstraint.constant = targetHeight
-            view.setNeedsLayout()
-        }
     }
 
     @objc private func onPipCustomSizeChanged() {
@@ -2373,7 +2309,6 @@ final class MainViewController: UIViewController {
         ud.set(Double(pipCustomWidth), forKey: "pip_custom_w")
         ud.set(Double(pipCustomHeight), forKey: "pip_custom_h")
         PiPManager.shared.contentVC.applyCustomSize(clamped)
-        updatePreviewContainerHeight()
     }
 
     @objc private func onOpacityChanged() {
@@ -2659,12 +2594,11 @@ extension MainViewController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === transcriptScroll, !isProgrammaticTranscriptScroll else { return }
         let maxY = transcriptMaxOffsetY
-        let distFromBottom = maxY - scrollView.contentOffset.y
-        if maxY <= bottomSnapThreshold || distFromBottom <= bottomSnapThreshold {
-            isTranscriptPinnedToBottom = true
+        if maxY <= topSnapThreshold || scrollView.contentOffset.y <= topSnapThreshold {
+            isTranscriptPinnedToTop = true
             scrollToLatestButton.isHidden = true
         } else if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
-            isTranscriptPinnedToBottom = false
+            isTranscriptPinnedToTop = false
             scrollToLatestButton.isHidden = false
         }
     }
