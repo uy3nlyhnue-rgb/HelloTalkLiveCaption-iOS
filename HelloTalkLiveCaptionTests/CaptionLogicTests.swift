@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import AVKit
 @testable import HelloTalkLiveCaption
 
@@ -916,5 +917,31 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertTrue(polished.contains("Mình nghĩ"))
         XCTAssertTrue(polished.contains("nghe có vẻ"))
         XCTAssertTrue(polished.contains("Nghĩa là"))
+    }
+
+    func testAudioRouteHeadphoneOptionsAvoidSpeakerJump() {
+        XCTAssertTrue(SpeechManager.isExternalHeadphonePortType(.bluetoothA2DP))
+        XCTAssertTrue(SpeechManager.isExternalHeadphonePortType(.bluetoothHFP))
+        XCTAssertTrue(SpeechManager.isExternalHeadphonePortType(.headphones))
+        XCTAssertFalse(SpeechManager.isExternalHeadphonePortType(.builtInSpeaker))
+
+        let headphoneOpts = SpeechManager.resolvedPlayAndRecordOptions(
+            hasHeadphones: true,
+            allowBluetoothHfp: false,
+            mixWithOthers: true
+        )
+        XCTAssertFalse(headphoneOpts.contains(.defaultToSpeaker))
+        XCTAssertTrue(headphoneOpts.contains(.allowBluetooth))
+        XCTAssertTrue(headphoneOpts.contains(.allowBluetoothA2DP))
+        XCTAssertTrue(headphoneOpts.contains(.mixWithOthers))
+
+        let speakerOpts = SpeechManager.resolvedPlayAndRecordOptions(
+            hasHeadphones: false,
+            allowBluetoothHfp: false,
+            mixWithOthers: true
+        )
+        XCTAssertTrue(speakerOpts.contains(.defaultToSpeaker))
+        XCTAssertTrue(speakerOpts.contains(.allowBluetoothA2DP))
+        XCTAssertFalse(speakerOpts.contains(.allowBluetooth))
     }
 }
