@@ -42,10 +42,13 @@ final class MainViewController: UIViewController {
         private let speakerTag: String
         private let copyButton: UIButton
         private let practiceButton: UIButton
+        private let saveButton: UIButton
         private var currentEnglishText: String
+        private var currentVietnameseText: String
         private var copyableText: String?
         private var onCopiedEnglish: ((String) -> Void)?
         private var onPracticeEnglish: ((String) -> Void)?
+        private var onSaveSentence: ((_ english: String, _ vietnamese: String) -> Void)?
         private let enTextView: UITextView?
         private let viLabel: UILabel?
         private let viFont: UIFont
@@ -63,14 +66,17 @@ final class MainViewController: UIViewController {
             onWordTapTarget: Any?,
             onWordTapAction: Selector,
             onCopiedEnglish: ((String) -> Void)? = nil,
-            onPracticeEnglish: ((String) -> Void)? = nil
+            onPracticeEnglish: ((String) -> Void)? = nil,
+            onSaveSentence: ((_ english: String, _ vietnamese: String) -> Void)? = nil
         ) {
             self.turnId = turn.id
             self.speakerTag = turn.speakerTag
             self.currentEnglishText = turn.english
+            self.currentVietnameseText = turn.vietnamese
             self.copyableText = turn.copyableEnglish
             self.onCopiedEnglish = onCopiedEnglish
             self.onPracticeEnglish = onPracticeEnglish
+            self.onSaveSentence = onSaveSentence
             self.viFont = UIFont.systemFont(ofSize: displayMode == .vietnameseOnly ? 16 : 14.5, weight: .medium)
             self.viColor = Self.pipGold
 
@@ -104,6 +110,16 @@ final class MainViewController: UIViewController {
             copyBtn.setContentHuggingPriority(.required, for: .horizontal)
             copyBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
             self.practiceButton = practiceBtn
+
+            let saveBtn = UIButton(type: .system)
+            saveBtn.titleLabel?.font = UIFont.systemFont(ofSize: 10.5, weight: .bold)
+            saveBtn.backgroundColor = Self.pipPillBg
+            saveBtn.layer.cornerRadius = 7
+            saveBtn.contentEdgeInsets = UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
+            saveBtn.isHidden = turn.english.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            saveBtn.setContentHuggingPriority(.required, for: .horizontal)
+            saveBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+            self.saveButton = saveBtn
 
             let cardParagraph = PiPCaptionContentViewController.makeCaptionParagraphStyle(lineSpacing: 2.0)
 
@@ -146,11 +162,13 @@ final class MainViewController: UIViewController {
             super.init(frame: .zero)
             copyBtn.addTarget(self, action: #selector(onCopyEnglishTapped), for: .touchUpInside)
             practiceBtn.addTarget(self, action: #selector(onPracticeEnglishTapped), for: .touchUpInside)
+            saveBtn.addTarget(self, action: #selector(onSaveSentenceTapped), for: .touchUpInside)
+            refreshSaveButtonState()
 
             // Compact PiP-style row: black background, white English + gold Vietnamese, compact action pills on top-right
             backgroundColor = .black
 
-            let actionsStack = UIStackView(arrangedSubviews: [practiceBtn, copyBtn])
+            let actionsStack = UIStackView(arrangedSubviews: [saveBtn, practiceBtn, copyBtn])
             actionsStack.axis = .vertical
             actionsStack.alignment = .trailing
             actionsStack.spacing = 4
@@ -202,9 +220,38 @@ final class MainViewController: UIViewController {
             onPracticeEnglish?(text)
         }
 
+        @objc private func onSaveSentenceTapped() {
+            let en = currentEnglishText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !en.isEmpty else { return }
+            let cleanVi = Self.cleanVietnameseForStorage(currentVietnameseText)
+            onSaveSentence?(en, cleanVi)
+            saveButton.setTitle("★ Đã lưu", for: .normal)
+            saveButton.setTitleColor(HTTheme.greenLive, for: .normal)
+        }
+
+        private func refreshSaveButtonState() {
+            let en = currentEnglishText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isSaved = !en.isEmpty && SavedSentenceStore.shared.contains(english: en)
+            saveButton.setTitle(isSaved ? "★ Đã lưu" : "⭐ Lưu", for: .normal)
+            saveButton.setTitleColor(isSaved ? HTTheme.greenLive : HTTheme.skyCyan, for: .normal)
+        }
+
+        private static func cleanVietnameseForStorage(_ raw: String) -> String {
+            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if s == "..." || s == "đang dịch..." { return "" }
+            for prefix in ["🇻🇳 ", "✏️ ", "🗣 "] {
+                if s.hasPrefix(prefix) {
+                    s = String(s.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            return s
+        }
+
         func updateSourceAndTranslation(sourceText: String, vietnamese: String, sourceBadge: String, copyableEnglish: String? = nil, isDraft: Bool = false) {
             currentEnglishText = sourceText
             practiceButton.isHidden = sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            saveButton.isHidden = sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            refreshSaveButtonState()
             if let ce = copyableEnglish {
                 copyableText = ce
                 copyButton.isHidden = ce.isEmpty
@@ -224,6 +271,7 @@ final class MainViewController: UIViewController {
         }
 
         func updateVietnamese(_ text: String, isDraft: Bool = false) {
+            currentVietnameseText = text
             guard let viLbl = viLabel else { return }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             let isPending = trimmed.isEmpty || trimmed == "..."
@@ -1918,6 +1966,15 @@ final class MainViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    private func saveTranscriptSentence(english: String, vietnamese: String) {
+        let cleanEn = english.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanEn.isEmpty else { return }
+        SavedSentenceStore.shared.saveEnsuringVietnamese(english: cleanEn, vietnamese: vietnamese)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        pttBannerLabel.isHidden = false
+        pttBannerLabel.text = "★ Đã lưu câu vào Sổ Câu: \"\(cleanEn)\""
+    }
+
     @objc private func onSaveWordTapped() {
         guard !selectedWord.isEmpty else { return }
         let meaningToSave = selectedWordPhonetic.isEmpty
@@ -2113,6 +2170,9 @@ final class MainViewController: UIViewController {
             },
             onPracticeEnglish: { [weak self] sentence in
                 self?.presentPronunciationSheet(target: sentence)
+            },
+            onSaveSentence: { [weak self] en, vi in
+                self?.saveTranscriptSentence(english: en, vietnamese: vi)
             }
         )
         cardViewsByTurnId[turn.id] = card
@@ -2219,6 +2279,9 @@ final class MainViewController: UIViewController {
                     },
                     onPracticeEnglish: { [weak self] sentence in
                         self?.presentPronunciationSheet(target: sentence)
+                    },
+                    onSaveSentence: { [weak self] en, vi in
+                        self?.saveTranscriptSentence(english: en, vietnamese: vi)
                     }
                 )
                 cardViewsByTurnId[turn.id] = card
@@ -3177,7 +3240,13 @@ extension MainViewController {
                 return
             }
             let already = SavedSentenceStore.shared.contains(english: cleanEn)
-            SavedSentenceStore.shared.save(english: cleanEn, vietnamese: vietnamese)
+            SavedSentenceStore.shared.saveEnsuringVietnamese(english: cleanEn, vietnamese: vietnamese) { [weak self] updated in
+                guard let self = self else { return }
+                if SavedSentenceStore.normalizeKey(self.currentEnglish()) == SavedSentenceStore.normalizeKey(updated.english) {
+                    self.currentSavedVietnamese = updated.vietnamese
+                    self.refreshTargetState()
+                }
+            }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             refreshTargetState()
             refreshSavedCount()

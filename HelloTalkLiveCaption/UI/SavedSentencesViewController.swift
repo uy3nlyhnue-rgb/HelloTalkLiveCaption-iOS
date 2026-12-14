@@ -58,6 +58,10 @@ final class SavedSentencesViewController: UIViewController, UITableViewDataSourc
         ])
 
         reloadData()
+        SavedSentenceStore.shared.backfillMissingVietnamese { [weak self] in
+            self?.reloadData()
+            self?.onListChanged?()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

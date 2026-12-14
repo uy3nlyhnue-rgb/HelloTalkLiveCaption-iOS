@@ -904,4 +904,17 @@ final class CaptionLogicTests: XCTestCase {
             }
         }
     }
+
+    func testSpokenNormalizationAndNaturalVietnamesePolish() {
+        TranslationManager.shared.setSourceLanguage(.english)
+        let norm = TranslationManager.shared.normalizeSpokenSource("Imma tryna figure it out, y'all")
+        XCTAssertTrue(norm.contains("I am going to"))
+        XCTAssertTrue(norm.contains("trying to"))
+        XCTAssertTrue(norm.contains("you all"))
+
+        let polished = TranslationManager.shared.polishNaturalVietnamese("Tôi nghĩ điều đó nghe có vẻ hợp lý. Nó có nghĩa là xong rồi.")
+        XCTAssertTrue(polished.contains("Mình nghĩ"))
+        XCTAssertTrue(polished.contains("nghe có vẻ"))
+        XCTAssertTrue(polished.contains("Nghĩa là"))
+    }
 }

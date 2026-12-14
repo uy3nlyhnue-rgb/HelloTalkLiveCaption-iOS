@@ -13,6 +13,9 @@ final class TranslationManager {
     private var viToTargetDebounceWorkItem: DispatchWorkItem?
     private var activePartialTasks: [URLSessionDataTask] = []
     private let partialTaskLock = NSLock()
+    private var isPartialInFlight = false
+    private var partialInFlightStartedAt: CFAbsoluteTime = 0
+    private var pendingPartialRequest: (text: String, sl: String, cacheKey: String, completion: (String) -> Void)?
     private let session: URLSession
     private var myMemoryQuotaExhaustedUntil: CFAbsoluteTime = 0
     private(set) var sourceLanguage: SourceLanguage = .english
@@ -99,15 +102,37 @@ final class TranslationManager {
         "i see": "à mình hiểu rồi",
         "go ahead": "bạn cứ nói tiếp đi",
         "up to you": "tùy bạn quyết định nhé",
+        "it's up to you": "tùy bạn quyết định nhé",
         "not really": "cũng không hẳn vậy",
         "good for you": "chúc mừng bạn nhé / hay quá",
-        "that's awesome": "tuyệt vời quá đi"
+        "that's awesome": "tuyệt vời quá đi",
+        "fair enough": "cũng hợp lý đấy",
+        "i feel you": "mình hiểu cảm giác của bạn",
+        "you know what i mean": "bạn hiểu ý mình chứ",
+        "long story short": "nói ngắn gọn lại là",
+        "at the end of the day": "suy cho cùng thì",
+        "not gonna lie": "nói thật lòng nhé",
+        "what's going on": "có chuyện gì đang xảy ra thế",
+        "nothing much": "cũng không có gì đặc biệt",
+        "take care": "giữ gìn sức khỏe nhé",
+        "have a good one": "chúc bạn một ngày vui vẻ nhé",
+        "be right back": "mình quay lại ngay nhé",
+        "my pleasure": "rất hân hạnh / không có gì đâu",
+        "don't mention it": "đừng khách sáo nhé",
+        "figure it out": "tìm cách giải quyết thôi",
+        "hang out": "đi chơi / tụ tập",
+        "chill out": "thư giãn đi nào",
+        "calm down": "bình tĩnh lại nào",
+        "cheer up": "vui lên đi nào",
+        "how come": "sao lại thế",
+        "catch up": "bắt kịp / trò chuyện bù nhé"
     ]
 
     private init() {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 2.5
-        cfg.timeoutIntervalForResource = 3.5
+        cfg.timeoutIntervalForRequest = 2.2
+        cfg.timeoutIntervalForResource = 3.2
+        cfg.httpMaximumConnectionsPerHost = 6
         self.session = URLSession(configuration: cfg)
         cache.countLimit = 500
     }
@@ -124,7 +149,15 @@ final class TranslationManager {
             (#"\bdunno\b"#, "don't know"),
             (#"\blemme\b"#, "let me"),
             (#"\bgimme\b"#, "give me"),
-            (#"\boutta\b"#, "out of")
+            (#"\boutta\b"#, "out of"),
+            (#"\btryna\b"#, "trying to"),
+            (#"\bfinna\b"#, "going to"),
+            (#"\bimma\b"#, "I am going to"),
+            (#"\bshoulda\b"#, "should have"),
+            (#"\bcoulda\b"#, "could have"),
+            (#"\bwoulda\b"#, "would have"),
+            (#"\by'all\b"#, "you all"),
+            (#"\bbetcha\b"#, "bet you")
         ]
         for (pat, rep) in rules {
             out = out.replacingOccurrences(of: pat, with: rep, options: [.regularExpression, .caseInsensitive])
@@ -140,6 +173,11 @@ final class TranslationManager {
         s = s.replacingOccurrences(of: #"(?<![\p{L}])tôi(?![\p{L}])"#, with: "mình", options: .regularExpression)
         s = s.replacingOccurrences(of: "Điều đó nghe có vẻ", with: "Nghe có vẻ")
         s = s.replacingOccurrences(of: "điều đó nghe có vẻ", with: "nghe có vẻ")
+        s = s.replacingOccurrences(of: "Nó có nghĩa là", with: "Nghĩa là")
+        s = s.replacingOccurrences(of: "nó có nghĩa là", with: "nghĩa là")
+        s = s.replacingOccurrences(of: "Đó là lý do tại sao", with: "Vì vậy nên")
+        s = s.replacingOccurrences(of: "đó là lý do tại sao", with: "vì vậy nên")
+        s = s.replacingOccurrences(of: "Bạn có nghĩ vậy không", with: "Bạn thấy sao")
         return s
     }
 
@@ -155,17 +193,60 @@ final class TranslationManager {
         }
 
         let normalized = normalizeSpokenSource(clean)
+        partialTaskLock.lock()
+        let inFlight = isPartialInFlight
+        let elapsed = CFAbsoluteTimeGetCurrent() - partialInFlightStartedAt
+        if inFlight && elapsed < 0.45 {
+            // Keep the current in-flight HTTP request alive so continuous speech yields steady live updates,
+            // and queue the newest text to fire immediately upon completion.
+            pendingPartialRequest = (normalized, sl, cacheKey, completion)
+            partialTaskLock.unlock()
+            return
+        }
+        partialTaskLock.unlock()
+
+        if inFlight {
+            cancelActivePartialTasks()
+        }
+
         DispatchQueue.main.async { [weak self] in
             self?.debounceWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
-                self?.queryGoogleNMTFastRace(text: normalized, from: sl, to: "vi", cacheKey: cacheKey) { [weak self] rawVi in
-                    let polished = self?.polishNaturalVietnamese(rawVi) ?? rawVi
-                    self?.cache.setObject(polished as NSString, forKey: cacheKey as NSString)
-                    completion(polished)
-                }
+                self?.dispatchPartialTranslation(text: normalized, sl: sl, cacheKey: cacheKey, completion: completion)
             }
             self?.debounceWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02, execute: item)
+        }
+    }
+
+    private func dispatchPartialTranslation(text: String, sl: String, cacheKey: String, completion: @escaping (String) -> Void) {
+        partialTaskLock.lock()
+        isPartialInFlight = true
+        partialInFlightStartedAt = CFAbsoluteTimeGetCurrent()
+        pendingPartialRequest = nil
+        partialTaskLock.unlock()
+
+        queryGoogleNMTFastRace(text: text, from: sl, to: "vi", cacheKey: cacheKey) { [weak self] rawVi in
+            guard let self = self else { return }
+            let polished = self.polishNaturalVietnamese(rawVi)
+            if !polished.isEmpty {
+                self.cache.setObject(polished as NSString, forKey: cacheKey as NSString)
+                completion(polished)
+            }
+
+            self.partialTaskLock.lock()
+            let next = self.pendingPartialRequest
+            self.pendingPartialRequest = nil
+            self.isPartialInFlight = false
+            self.partialTaskLock.unlock()
+
+            if let next = next, next.cacheKey != cacheKey {
+                if let cachedNext = self.lookupFast(next.cacheKey, rawNormalized: next.text) {
+                    next.completion(cachedNext)
+                } else {
+                    self.dispatchPartialTranslation(text: next.text, sl: next.sl, cacheKey: next.cacheKey, completion: next.completion)
+                }
+            }
         }
     }
 
@@ -173,6 +254,8 @@ final class TranslationManager {
         partialTaskLock.lock()
         let tasks = activePartialTasks
         activePartialTasks.removeAll()
+        isPartialInFlight = false
+        pendingPartialRequest = nil
         partialTaskLock.unlock()
         for t in tasks { t.cancel() }
     }
@@ -184,7 +267,6 @@ final class TranslationManager {
         cacheKey: String,
         completion: @escaping (String) -> Void
     ) {
-        cancelActivePartialTasks()
         let raceMirrors = Array(Self.googleTranslateMirrors.prefix(2))
         guard !raceMirrors.isEmpty else { return }
 
@@ -263,6 +345,7 @@ final class TranslationManager {
             self?.debounceWorkItem?.cancel()
             self?.debounceWorkItem = nil
         }
+        cancelActivePartialTasks()
 
         let sl = sourceLanguage.translateCode
         let cacheKey = "\(sl)2vi:\(clean)"
@@ -278,7 +361,7 @@ final class TranslationManager {
             guard let self = self, let onPolish = onPolish else { return }
             let key = (geminiApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let wordCount = clean.components(separatedBy: .whitespaces).filter { !$0.isEmpty }.count
-            if key.count > 15 && (wordCount >= 4 || clean.count >= 6) {
+            if key.count > 15 && (wordCount >= 2 || clean.count >= 4) {
                 self.polishWithGeminiFlash(
                     sourceText: clean,
                     draftVietnamese: vi,
@@ -299,10 +382,12 @@ final class TranslationManager {
 
         let normalized = normalizeSpokenSource(clean)
         let words = normalized.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-        let needsContextPronoun = words.count <= 10 && normalized.range(of: #"\b(it|that|this|they|he|she|there|one|so)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-        if let ctx = contextSentence?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !ctx.isEmpty,
-           (words.count <= 4 || needsContextPronoun) {
+        let needsContextPronoun = words.count <= 14 && normalized.range(of: #"\b(it|that|this|they|them|he|she|his|her|there|one|so|such)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let startsWithContinuation = words.count <= 14 && normalized.range(of: #"^(and|but|so|because|or|then|also|well|actually|yeah|no)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        let effectiveCtx = (contextSentence?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (recentSentences.count >= 2 ? recentSentences[recentSentences.count - 2] : nil)
+        if let ctx = effectiveCtx,
+           (words.count <= 4 || needsContextPronoun || startsWithContinuation) {
             let paired = "\(normalizeSpokenSource(ctx))\n\(normalized)"
             queryGoogleNMTFull(text: paired, from: sl, to: "vi", cacheKey: nil, romCacheKey: nil, attempt: 0) { [weak self] full, _, detectedCode in
                 if let code = detectedCode, let detLang = SourceLanguage.fromCode(code) {
@@ -512,6 +597,46 @@ final class TranslationManager {
 
         queryGoogleNMTFull(text: clean, from: "vi", to: "en", cacheKey: cacheKey, romCacheKey: nil) { translated, _, _ in
             let out = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+            finishOnce(out.isEmpty ? nil : out)
+        }
+    }
+
+    /// Always translates English -> Vietnamese (`vi`) regardless of live-caption sourceLanguage,
+    /// returning `nil` on timeout/failure so saved sentences always have reliable Vietnamese meanings.
+    func translateEnglishToVietnamese(_ text: String, completion: @escaping (String?) -> Void) {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        let normalized = normalizeSpokenSource(clean)
+        let cacheKey = "en2vi:\(clean)"
+        if let fast = lookupFast(cacheKey, rawNormalized: clean) {
+            DispatchQueue.main.async { completion(fast) }
+            return
+        }
+
+        let stateLock = NSLock()
+        var finished = false
+        let finishOnce: (String?) -> Void = { result in
+            stateLock.lock()
+            let shouldCall = !finished
+            finished = true
+            stateLock.unlock()
+            guard shouldCall else { return }
+            DispatchQueue.main.async { completion(result) }
+        }
+
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 7.5) {
+            finishOnce(nil)
+        }
+
+        queryGoogleNMTFull(text: normalized, from: "en", to: "vi", cacheKey: cacheKey, romCacheKey: nil) { [weak self] translated, _, _ in
+            let polished = self?.polishNaturalVietnamese(translated) ?? translated
+            let out = polished.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !out.isEmpty {
+                self?.cache.setObject(out as NSString, forKey: cacheKey as NSString)
+            }
             finishOnce(out.isEmpty ? nil : out)
         }
     }

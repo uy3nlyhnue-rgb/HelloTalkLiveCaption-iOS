@@ -88,6 +88,43 @@ final class SavedSentenceStore {
         return item
     }
 
+    /// Saves immediately, and if `vietnamese` is empty, automatically translates EN->VI in the background and persists it.
+    @discardableResult
+    func saveEnsuringVietnamese(
+        english: String,
+        vietnamese: String = "",
+        onVietnameseUpdated: ((SavedSentenceItem) -> Void)? = nil
+    ) -> SavedSentenceItem? {
+        guard let item = save(english: english, vietnamese: vietnamese) else { return nil }
+        let needsVi = item.vietnamese.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if needsVi {
+            TranslationManager.shared.translateEnglishToVietnamese(item.english) { [weak self] vi in
+                guard let self = self,
+                      let cleanVi = vi?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !cleanVi.isEmpty else { return }
+                if let updated = self.save(english: item.english, vietnamese: cleanVi) {
+                    onVietnameseUpdated?(updated)
+                }
+            }
+        }
+        return item
+    }
+
+    /// Translates and persists Vietnamese meanings for any user-saved sentences that currently lack one.
+    func backfillMissingVietnamese(onEachUpdated: (() -> Void)? = nil) {
+        let missing = loadAll().filter { $0.vietnamese.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !missing.isEmpty else { return }
+        for item in missing.prefix(20) {
+            TranslationManager.shared.translateEnglishToVietnamese(item.english) { [weak self] vi in
+                guard let self = self,
+                      let cleanVi = vi?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !cleanVi.isEmpty else { return }
+                self.update(id: item.id, english: item.english, vietnamese: cleanVi)
+                onEachUpdated?()
+            }
+        }
+    }
+
     @discardableResult
     func update(id: String, english: String, vietnamese: String) -> Bool {
         let cleanEn = english.trimmingCharacters(in: .whitespacesAndNewlines)
