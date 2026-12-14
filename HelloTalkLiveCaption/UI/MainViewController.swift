@@ -3242,8 +3242,9 @@ extension MainViewController {
             let already = SavedSentenceStore.shared.contains(english: cleanEn)
             SavedSentenceStore.shared.saveEnsuringVietnamese(english: cleanEn, vietnamese: vietnamese) { [weak self] updated in
                 guard let self = self else { return }
-                if SavedSentenceStore.normalizeKey(self.currentEnglish()) == SavedSentenceStore.normalizeKey(updated.english) {
-                    self.currentSavedVietnamese = updated.vietnamese
+                let activeTarget = (self.targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if SavedSentenceStore.normalizeKey(activeTarget) == SavedSentenceStore.normalizeKey(updated.english) {
+                    self.currentVietnameseMeaning = updated.vietnamese
                     self.refreshTargetState()
                 }
             }
