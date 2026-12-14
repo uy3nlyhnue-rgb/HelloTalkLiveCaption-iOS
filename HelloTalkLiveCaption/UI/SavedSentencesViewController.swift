@@ -24,8 +24,11 @@ final class SavedSentencesViewController: UIViewController, UITableViewDataSourc
         title = "📚 Mẫu Câu Đã Lưu"
 
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Đóng", style: .plain, target: self, action: #selector(closeTapped))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Xóa hết", style: .plain, target: self, action: #selector(clearAllTapped))
-        navigationItem.rightBarButtonItem?.tintColor = UIColor(red: 255/255, green: 82/255, blue: 82/255, alpha: 1.0)
+        let clearBtn = UIBarButtonItem(title: "Xóa hết", style: .plain, target: self, action: #selector(clearAllTapped))
+        clearBtn.tintColor = UIColor(red: 255/255, green: 82/255, blue: 82/255, alpha: 1.0)
+        let reviewBtn = UIBarButtonItem(title: "📝 Ôn tập", style: .done, target: self, action: #selector(reviewTapped))
+        reviewBtn.tintColor = UIColor(red: 56/255, green: 189/255, blue: 248/255, alpha: 1.0)
+        navigationItem.rightBarButtonItems = [clearBtn, reviewBtn]
 
         searchBar.placeholder = "Tìm câu tiếng Anh hoặc tiếng Việt..."
         searchBar.searchBarStyle = .minimal
@@ -77,6 +80,12 @@ final class SavedSentencesViewController: UIViewController, UITableViewDataSourc
             }
         }
         tableView.reloadData()
+    }
+
+    @objc private func reviewTapped() {
+        let nav = UINavigationController(rootViewController: ReviewQuizViewController())
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: true)
     }
 
     @objc private func closeTapped() {

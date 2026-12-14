@@ -260,6 +260,8 @@ final class MainViewController: UIViewController {
     private var activeViPttTurnId: UUID?
     private var activeEnTurnId: UUID?
     private var enDraftGeneration: Int = 0
+    private var partialTranslationSeq: Int = 0
+    private var appliedPartialSeq: Int = 0
     private var didAutoStartOnLaunch = false
     private var latestViPttSpokenText = ""
     private var themeIndex = 0
@@ -1528,17 +1530,21 @@ final class MainViewController: UIViewController {
             if self.displayMode != .originalOnly {
                 let expectedTurnId = self.activeEnTurnId
                 let expectedGen = self.enDraftGeneration
+                self.partialTranslationSeq += 1
+                let expectedSeq = self.partialTranslationSeq
                 TranslationManager.shared.translatePartialDebounced(text: activeEn) { [weak self] vi in
                     guard let self = self,
-                          self.currentActiveEn == activeEn,
                           self.enDraftGeneration == expectedGen,
                           let tid = expectedTurnId,
-                          self.activeEnTurnId == tid else { return }
+                          self.activeEnTurnId == tid,
+                          expectedSeq >= self.appliedPartialSeq else { return }
+                    self.appliedPartialSeq = expectedSeq
                     self.currentActiveVi = vi
-                    PiPManager.shared.contentVC.updateActiveCaption(english: activeEn, vietnamese: vi)
+                    let latestEn = self.currentActiveEn.isEmpty ? activeEn : self.currentActiveEn
+                    PiPManager.shared.contentVC.updateActiveCaption(english: latestEn, vietnamese: vi)
                     self.updateTranscriptTurnSourceAndTranslation(
                         turnId: tid,
-                        sourceText: activeEn,
+                        sourceText: latestEn,
                         vietnamese: vi,
                         sourceBadge: SpeechManager.shared.currentAutoBadge,
                         isDraft: true
@@ -1690,36 +1696,22 @@ final class MainViewController: UIViewController {
     }
 
     @objc private func onQuickTextTranslateTapped() {
-        let lang = SpeechManager.shared.sourceLanguage
-        let replyTarget = lang.pttTargetLanguage
-        let alert = UIAlertController(
-            title: "⌨️ Dịch chữ nhanh (\(SpeechManager.shared.currentAutoBadge) ⇄ 🇻🇳)",
-            message: "Gõ hoặc dán câu tiếng Việt (để trả lời) hoặc câu ngoại ngữ vừa copy từ bất kỳ app nào:",
-            preferredStyle: .alert
-        )
-        alert.addTextField { tf in
-            tf.placeholder = "Nhập hoặc dán nội dung..."
-            if let clip = UIPasteboard.general.string, clip.count < 160 {
-                tf.text = clip
-            }
+        let vc = QuickComposeViewController()
+        vc.onInsertToTranscript = { [weak self] english, vietnamese, phonetic in
+            guard let self = self else { return }
+            let targetLang = SpeechManager.shared.sourceLanguage.pttTargetLanguage
+            self.presentTranslatedReply(english, phonetic: phonetic, language: targetLang, viSpoken: vietnamese)
         }
-        alert.addAction(UIAlertAction(title: "Việt → \(replyTarget.shortBadge)", style: .default) { [weak self] _ in
-            guard let text = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
-            TranslationManager.shared.translateViToTargetWithPhonetic(vietnameseText: text) { translated, phonetic in
-                UIPasteboard.general.string = translated
-                self?.presentTranslatedReply(translated, phonetic: phonetic, language: replyTarget)
-            }
-        })
-        alert.addAction(UIAlertAction(title: "\(lang.shortBadge) → Việt", style: .default) { [weak self] _ in
-            guard let text = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
-            TranslationManager.shared.translateFinal(text: text) { vi in
-                self?.pttBannerLabel.isHidden = false
-                self?.pttBannerLabel.text = "🇻🇳 \(vi)"
-                PiPManager.shared.contentVC.updateActiveCaption(english: text, vietnamese: vi)
-            }
-        })
-        alert.addAction(UIAlertAction(title: "Hủy", style: .cancel))
-        present(alert, animated: true)
+        vc.onOpenPronunciation = { [weak self] english in
+            self?.presentPronunciationSheet(target: english)
+        }
+        let nav = UINavigationController(rootViewController: vc)
+        nav.modalPresentationStyle = .pageSheet
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.large(), .medium()]
+            sheet.prefersGrabberVisible = true
+        }
+        present(nav, animated: true)
     }
 
     @objc private func onRefreshMicTapped() {
@@ -3256,6 +3248,8 @@ extension MainViewController {
                 self.lastTranslatedEn = en
                 self.viResultEnLabel.text = "🇺🇸 \(en)"
                 self.viResultCard.isHidden = false
+                UIPasteboard.general.string = en
+                self.showToast("✓ Đã dịch & tự động Copy")
             }
         }
 

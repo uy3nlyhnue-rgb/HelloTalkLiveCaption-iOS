@@ -34,6 +34,9 @@
 		110025 /* PronunciationEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100024 /* PronunciationEvaluator.swift */; };
 		110026 /* SavedSentenceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100025 /* SavedSentenceStore.swift */; };
 		110027 /* SavedSentencesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100026 /* SavedSentencesViewController.swift */; };
+		110028 /* ReviewQuizEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100027 /* ReviewQuizEngine.swift */; };
+		110029 /* QuickComposeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100028 /* QuickComposeViewController.swift */; };
+		110030 /* ReviewQuizViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100029 /* ReviewQuizViewController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -97,6 +100,9 @@
 		100024 /* PronunciationEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PronunciationEvaluator.swift; sourceTree = "<group>"; };
 		100025 /* SavedSentenceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedSentenceStore.swift; sourceTree = "<group>"; };
 		100026 /* SavedSentencesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedSentencesViewController.swift; sourceTree = "<group>"; };
+		100027 /* ReviewQuizEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewQuizEngine.swift; sourceTree = "<group>"; };
+		100028 /* QuickComposeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickComposeViewController.swift; sourceTree = "<group>"; };
+		100029 /* ReviewQuizViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewQuizViewController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -189,6 +195,7 @@
 				100023 /* AutoLanguageDetector.swift */,
 				100024 /* PronunciationEvaluator.swift */,
 				100025 /* SavedSentenceStore.swift */,
+				100027 /* ReviewQuizEngine.swift */,
 			);
 			path = Managers;
 			sourceTree = "<group>";
@@ -207,6 +214,8 @@
 				100006 /* MainViewController.swift */,
 				100016 /* VocabularyViewController.swift */,
 				100026 /* SavedSentencesViewController.swift */,
+				100028 /* QuickComposeViewController.swift */,
+				100029 /* ReviewQuizViewController.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -374,6 +383,9 @@
 				110025 /* PronunciationEvaluator.swift in Sources */,
 				110026 /* SavedSentenceStore.swift in Sources */,
 				110027 /* SavedSentencesViewController.swift in Sources */,
+				110028 /* ReviewQuizEngine.swift in Sources */,
+				110029 /* QuickComposeViewController.swift in Sources */,
+				110030 /* ReviewQuizViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

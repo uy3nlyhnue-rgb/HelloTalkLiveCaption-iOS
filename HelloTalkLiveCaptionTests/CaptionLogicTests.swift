@@ -845,4 +845,63 @@ final class CaptionLogicTests: XCTestCase {
             XCTFail("Expected saved item ID")
         }
     }
+
+    func testEnglishCorrectionParsers() {
+        let geminiJson = """
+        ```json
+        {"corrected":"I really like this movie. What do you think?","meaning_vi":"Mình rất thích bộ phim này. Bạn thấy sao?","note_vi":"Đổi 'very like' thành 'really like' và sửa câu hỏi."}
+        ```
+        """
+        let parsed = TranslationManager.parseGeminiEnglishCorrectionResponse(
+            geminiJson,
+            original: "I very like this movie, how about you think?"
+        )
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.correctedEnglish, "I really like this movie. What do you think?")
+        XCTAssertEqual(parsed?.vietnameseMeaning, "Mình rất thích bộ phim này. Bạn thấy sao?")
+        XCTAssertTrue(parsed?.hasChanges ?? false)
+
+        let ltJson = """
+        {
+          "matches": [
+            {
+              "offset": 2,
+              "length": 4,
+              "shortMessage": "Spelling",
+              "replacements": [{"value": "really"}]
+            }
+          ]
+        }
+        """
+        let ltData = ltJson.data(using: .utf8)!
+        let applied = TranslationManager.applyLanguageToolMatches(text: "I raly like it", data: ltData)
+        XCTAssertEqual(applied?.corrected, "I really like it")
+        XCTAssertEqual(applied?.notes.first, "\"raly\" → \"really\"")
+    }
+
+    func testReviewQuizEngineBuildDeckMixesSentencesAndVocab() {
+        XCTAssertTrue(ReviewQuizEngine.buildDeck(sentences: [], vocab: []).isEmpty)
+
+        let sentences = [
+            SavedSentenceItem(english: "How are you doing today?", vietnamese: "Hôm nay bạn thế nào?", practiceCount: 0),
+            SavedSentenceItem(english: "Let's grab a coffee later.", vietnamese: "Lát nữa đi uống cà phê nhé.", practiceCount: 2)
+        ]
+        let vocab = [
+            SavedVocabItem(english: "pronunciation", vietnamese: "phát âm"),
+            SavedVocabItem(english: "How are you doing today?", vietnamese: "trùng lặp")
+        ]
+
+        let deck = ReviewQuizEngine.buildDeck(sentences: sentences, vocab: vocab, maxCount: 10)
+        XCTAssertEqual(deck.count, 3)
+
+        for q in deck {
+            if q.kind == .multipleChoice {
+                XCTAssertTrue(q.choices.indices.contains(q.correctChoiceIndex))
+                XCTAssertEqual(q.choices[q.correctChoiceIndex], q.entry.vietnamese)
+            } else if q.kind == .wordBuilder {
+                XCTAssertEqual(q.shuffledTokens.sorted(), q.expectedTokens.sorted())
+                XCTAssertGreaterThanOrEqual(q.expectedTokens.count, 2)
+            }
+        }
+    }
 }

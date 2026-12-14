@@ -1,5 +1,8 @@
 import Foundation
 import NaturalLanguage
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Bilingual Google Neural NMT client with 0ms LRU memory cache & HelloTalk idiom resolver.
 final class TranslationManager {
@@ -8,6 +11,8 @@ final class TranslationManager {
     private let cache = NSCache<NSString, NSString>()
     private var debounceWorkItem: DispatchWorkItem?
     private var viToTargetDebounceWorkItem: DispatchWorkItem?
+    private var activePartialTasks: [URLSessionDataTask] = []
+    private let partialTaskLock = NSLock()
     private let session: URLSession
     private var myMemoryQuotaExhaustedUntil: CFAbsoluteTime = 0
     private(set) var sourceLanguage: SourceLanguage = .english
@@ -140,9 +145,7 @@ final class TranslationManager {
 
     func translatePartialDebounced(text: String, completion: @escaping (String) -> Void) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        let words = clean.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-        guard words.count >= 2 || clean.count >= 4 else { return }
+        guard clean.count >= 2 else { return }
 
         let sl = sourceLanguage.translateCode
         let cacheKey = "\(sl)2vi:\(clean)"
@@ -155,14 +158,92 @@ final class TranslationManager {
         DispatchQueue.main.async { [weak self] in
             self?.debounceWorkItem?.cancel()
             let item = DispatchWorkItem { [weak self] in
-                self?.queryGoogleNMTFull(text: normalized, from: sl, to: "vi", cacheKey: cacheKey, romCacheKey: nil, attempt: 0) { [weak self] rawVi, _, _ in
+                self?.queryGoogleNMTFastRace(text: normalized, from: sl, to: "vi", cacheKey: cacheKey) { [weak self] rawVi in
                     let polished = self?.polishNaturalVietnamese(rawVi) ?? rawVi
                     self?.cache.setObject(polished as NSString, forKey: cacheKey as NSString)
                     completion(polished)
                 }
             }
             self?.debounceWorkItem = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: item)
+        }
+    }
+
+    private func cancelActivePartialTasks() {
+        partialTaskLock.lock()
+        let tasks = activePartialTasks
+        activePartialTasks.removeAll()
+        partialTaskLock.unlock()
+        for t in tasks { t.cancel() }
+    }
+
+    private func queryGoogleNMTFastRace(
+        text: String,
+        from sl: String,
+        to tl: String,
+        cacheKey: String,
+        completion: @escaping (String) -> Void
+    ) {
+        cancelActivePartialTasks()
+        let raceMirrors = Array(Self.googleTranslateMirrors.prefix(2))
+        guard !raceMirrors.isEmpty else { return }
+
+        var finished = false
+        var remaining = raceMirrors.count
+        let stateLock = NSLock()
+        var spawned: [URLSessionDataTask] = []
+
+        for endpoint in raceMirrors {
+            var comps = URLComponents(string: endpoint.baseUrl)
+            comps?.queryItems = [
+                URLQueryItem(name: "client", value: endpoint.client),
+                URLQueryItem(name: "sl", value: sl),
+                URLQueryItem(name: "tl", value: tl),
+                URLQueryItem(name: "dt", value: "t"),
+                URLQueryItem(name: "q", value: text)
+            ]
+            guard let url = comps?.url else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 1.8
+            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
+
+            var taskRef: URLSessionDataTask?
+            let task = session.dataTask(with: req) { [weak self] data, response, err in
+                let statusOk = (response as? HTTPURLResponse).map { (200...299).contains($0.statusCode) } ?? true
+                let parsedText: String? = (statusOk && err == nil)
+                    ? data.flatMap { Self.parseGoogleSingleResponse($0)?.translated }
+                    : nil
+
+                stateLock.lock()
+                if let translated = parsedText, !translated.isEmpty, !finished {
+                    finished = true
+                    let siblings = spawned.filter { $0 !== taskRef }
+                    stateLock.unlock()
+                    for s in siblings { s.cancel() }
+                    self?.cache.setObject(translated as NSString, forKey: cacheKey as NSString)
+                    DispatchQueue.main.async {
+                        completion(translated)
+                    }
+                    return
+                }
+                remaining -= 1
+                let allFailed = remaining <= 0 && !finished
+                stateLock.unlock()
+
+                if allFailed {
+                    self?.queryGoogleNMTFull(text: text, from: sl, to: tl, cacheKey: cacheKey, romCacheKey: nil, attempt: 2) { rawVi, _, _ in
+                        completion(rawVi)
+                    }
+                }
+            }
+            taskRef = task
+            stateLock.lock()
+            spawned.append(task)
+            stateLock.unlock()
+            partialTaskLock.lock()
+            activePartialTasks.append(task)
+            partialTaskLock.unlock()
+            task.resume()
         }
     }
 
@@ -957,5 +1038,230 @@ final class TranslationManager {
                 ))
             }
         }.resume()
+    }
+
+    // MARK: - Conversational English Correction
+
+    struct EnglishCorrectionResult: Equatable {
+        let correctedEnglish: String
+        let vietnameseMeaning: String
+        let explanationVi: String
+        let hasChanges: Bool
+    }
+
+    func correctConversationalEnglish(
+        _ input: String,
+        geminiApiKey: String? = nil,
+        completion: @escaping (EnglishCorrectionResult?) -> Void
+    ) {
+        let clean = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+
+        let resolvedKey = (geminiApiKey ?? UserDefaults.standard.string(forKey: "gemini_api_key") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !resolvedKey.isEmpty {
+            correctEnglishWithGemini(clean, apiKey: resolvedKey) { [weak self] geminiResult in
+                if let res = geminiResult {
+                    DispatchQueue.main.async { completion(res) }
+                } else {
+                    self?.correctEnglishWithLanguageToolFallback(clean, completion: completion)
+                }
+            }
+        } else {
+            correctEnglishWithLanguageToolFallback(clean, completion: completion)
+        }
+    }
+
+    static func parseGeminiEnglishCorrectionResponse(_ rawText: String, original: String) -> EnglishCorrectionResult? {
+        var jsonStr = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let start = jsonStr.firstIndex(of: "{"), let end = jsonStr.lastIndex(of: "}") {
+            jsonStr = String(jsonStr[start...end])
+        }
+        guard let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let corrected = (obj["corrected"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !corrected.isEmpty else {
+            return nil
+        }
+        let meaning = (obj["meaning_vi"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let note = (obj["note_vi"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let changed = corrected.caseInsensitiveCompare(original.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame
+        return EnglishCorrectionResult(
+            correctedEnglish: corrected,
+            vietnameseMeaning: meaning,
+            explanationVi: note.isEmpty ? (changed ? "Đã chỉnh tự nhiên hơn cho giao tiếp." : "✓ Câu đã tự nhiên, đúng ngữ pháp.") : note,
+            hasChanges: changed
+        )
+    }
+
+    static func applyLanguageToolMatches(text: String, data: Data) -> (corrected: String, notes: [String])? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let matches = root["matches"] as? [[String: Any]] else {
+            return nil
+        }
+        let nsText = text as NSString
+        var edits: [(range: NSRange, replacement: String, note: String)] = []
+        for match in matches {
+            guard let offset = match["offset"] as? Int,
+                  let length = match["length"] as? Int,
+                  offset >= 0, length >= 0, offset + length <= nsText.length,
+                  let replacements = match["replacements"] as? [[String: Any]],
+                  let best = (replacements.first?["value"] as? String),
+                  !best.isEmpty else {
+                continue
+            }
+            let rawOrig = nsText.substring(with: NSRange(location: offset, length: length))
+            let msg = (match["shortMessage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? (match["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                ?? ""
+            let note = rawOrig.isEmpty ? msg : "\"\(rawOrig)\" → \"\(best)\""
+            edits.append((NSRange(location: offset, length: length), best, note))
+        }
+        guard !edits.isEmpty else { return (text, []) }
+        let sorted = edits.sorted { $0.range.location > $1.range.location }
+        let mutable = NSMutableString(string: text)
+        var lastStart = nsText.length
+        var notes: [String] = []
+        for edit in sorted {
+            guard edit.range.location + edit.range.length <= lastStart else { continue }
+            mutable.replaceCharacters(in: edit.range, with: edit.replacement)
+            lastStart = edit.range.location
+            notes.insert(edit.note, at: 0)
+        }
+        return (String(mutable), notes)
+    }
+
+    private func correctEnglishWithGemini(_ input: String, apiKey: String, completion: @escaping (EnglishCorrectionResult?) -> Void) {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(apiKey)") else {
+            completion(nil)
+            return
+        }
+        let prompt = """
+        Người dùng Việt Nam viết câu tiếng Anh sau để giao tiếp:
+        "\(input)"
+        Hãy sửa lại thành câu tiếng Anh tự nhiên, đúng ngữ pháp, đúng văn phong giao tiếp đời thường (giữ đúng ý gốc).
+        Trả về DUY NHẤT JSON hợp lệ theo mẫu (không markdown):
+        {"corrected":"<câu tiếng Anh đã sửa>","meaning_vi":"<nghĩa tiếng Việt ngắn gọn>","note_vi":"<1 câu tiếng Việt ngắn giải thích chỗ đã sửa hoặc ghi 'Câu đã chuẩn tự nhiên'>"}
+        """
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt]]]],
+            "generationConfig": ["temperature": 0.2]
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4.5
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        session.dataTask(with: req) { data, response, err in
+            guard let data = data, err == nil,
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let candidates = root["candidates"] as? [[String: Any]],
+                  let content = candidates.first?["content"] as? [String: Any],
+                  let parts = content["parts"] as? [[String: Any]],
+                  let rawText = parts.first?["text"] as? String else {
+                completion(nil)
+                return
+            }
+            completion(Self.parseGeminiEnglishCorrectionResponse(rawText, original: input))
+        }.resume()
+    }
+
+    private func correctEnglishWithLanguageToolFallback(_ input: String, completion: @escaping (EnglishCorrectionResult?) -> Void) {
+        let spellFixed = Self.basicSpellFixEnglish(input)
+        guard let url = URL(string: "https://api.languagetool.org/v2/check") else {
+            finishFallbackCorrection(original: input, corrected: spellFixed, notes: [], completion: completion)
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 3.5
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        var comps = URLComponents()
+        comps.queryItems = [
+            URLQueryItem(name: "text", value: spellFixed),
+            URLQueryItem(name: "language", value: "en-US")
+        ]
+        req.httpBody = comps.percentEncodedQuery?.data(using: .utf8)
+
+        session.dataTask(with: req) { [weak self] data, response, err in
+            var finalEn = spellFixed
+            var notes: [String] = []
+            if let data = data, err == nil,
+               let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+               let applied = Self.applyLanguageToolMatches(text: spellFixed, data: data) {
+                finalEn = applied.corrected
+                notes = applied.notes
+            }
+            self?.finishFallbackCorrection(original: input, corrected: finalEn, notes: notes, completion: completion)
+        }.resume()
+    }
+
+    private func finishFallbackCorrection(
+        original: String,
+        corrected: String,
+        notes: [String],
+        completion: @escaping (EnglishCorrectionResult?) -> Void
+    ) {
+        var normalized = corrected.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let first = normalized.first, first.isLowercase {
+            normalized = String(first).uppercased() + normalized.dropFirst()
+        }
+        let changed = normalized.caseInsensitiveCompare(original.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame
+        let explanation: String
+        if !notes.isEmpty {
+            explanation = "Đã sửa: " + notes.prefix(3).joined(separator: "; ")
+        } else if changed {
+            explanation = "Đã chuẩn hóa chính tả & viết hoa."
+        } else {
+            explanation = "✓ Câu đã đúng ngữ pháp. (Thêm Gemini API Key ở Cài đặt để sửa tự nhiên sâu hơn)"
+        }
+
+        queryGoogleNMTFull(text: normalized, from: "en", to: "vi", cacheKey: nil, romCacheKey: nil) { [weak self] vi, _, _ in
+            let polishedVi = self?.polishNaturalVietnamese(vi) ?? vi
+            DispatchQueue.main.async {
+                completion(EnglishCorrectionResult(
+                    correctedEnglish: normalized,
+                    vietnameseMeaning: polishedVi,
+                    explanationVi: explanation,
+                    hasChanges: changed
+                ))
+            }
+        }
+    }
+
+    private static func basicSpellFixEnglish(_ text: String) -> String {
+        #if canImport(UIKit)
+        let checker = UITextChecker()
+        let nsText = text as NSString
+        var result = NSMutableString(string: text)
+        var offset = 0
+        let range = NSRange(location: 0, length: nsText.length)
+        var searchStart = 0
+        while searchStart < range.length {
+            let misspelled = checker.rangeOfMisspelledWord(
+                in: text,
+                range: NSRange(location: searchStart, length: range.length - searchStart),
+                startingAt: searchStart,
+                wrap: false,
+                language: "en_US"
+            )
+            if misspelled.location == NSNotFound { break }
+            if let guess = checker.guesses(forWordRange: misspelled, in: text, language: "en_US")?.first {
+                let adjRange = NSRange(location: misspelled.location + offset, length: misspelled.length)
+                result.replaceCharacters(in: adjRange, with: guess)
+                offset += (guess as NSString).length - misspelled.length
+            }
+            searchStart = misspelled.location + misspelled.length
+        }
+        return String(result)
+        #else
+        return text
+        #endif
     }
 }

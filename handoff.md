@@ -1,11 +1,11 @@
-# Project Handoff - HelloTalkLiveCaptionIOS
-- **Mục tiêu (Goal):** Xây dựng & hoàn thiện app Live Caption PiP đa năng trên iOS (`HelloTalkLiveCaptionIOS`, repo `uy3nlyhnue-rgb/HelloTalkLiveCaption-iOS`, nhánh `main`) cho iPhone 14 Plus + tai nghe Soundcore R50i NC, hỗ trợ dịch đa ngôn ngữ, Nói Việt → Anh, luyện phát âm tiếng Anh và giữ PiP ổn định trên mọi app.
+# Project Handoff
+- **Mục tiêu (Goal):** Nâng cấp UX cho `HelloTalkLiveCaption` (iOS): hiển thị câu đang nói dở (live) ngay trên cùng khung Transcript giống hệt khung preview/PiP (câu mới ở trên cùng, đẩy dần câu cũ xuống dưới) và tự động bật Live + mở sẵn bảng Truyền phát khi vào app.
 - **Trạng thái & Thay đổi (Status & Changes):**
-  - Đã hoàn tất `v1.2.31-ios` (phối hợp phân tích từ Gemini Pro Web & đối chiếu codebase trong `docs/PIP_BLUETOOTH_NEXT_STEPS.md`):
-    - `SpeechManager.swift`: Thêm `applyAudioSessionIfNeeded` tránh gọi `setCategory`/`setPreferredInput` trùng lặp gây khựng Bluetooth A2DP; debounce `0.12s` (`routeReconfigureWorkItem`) trong `handleRouteChange`; đưa `handleAudioInterruption` lên main queue và kiểm tra `.shouldResume`.
-    - `PiPCaptionViewController.swift`: Khôi phục `ensureControlTimebase()` và `CMTimebaseSetRate` trong `handleAppDidBecomeActive()`.
-  - Đã thiết lập & kiểm thử thành công cầu nối `E:\CaiPM\GeminiClient\ask_gemini_web.py` (`--new-chat`, `--timeout 240`, giữ sạch code block, chờ ổn định nội dung) với tài khoản **Nguyễn Uyển** (`uy3nly.hnue@gmail.com`).
+  - `v1.2.39-ios` (`27406c0`): Cập nhật `MainViewController.swift` (`onActiveClauseChanged`, `commitFinalSentence`, `clearActiveEnDraftTurn`, `activeEnTurnId`, `enDraftGeneration`) để stream câu đang nói dở (`isDraft = true`) tại index 0 của `transcriptStack` và finalize tại chỗ khi dứt câu.
+  - `v1.2.40-ios` (`09146bb`): Cập nhật `MainViewController.swift` (`viewDidAppear`, `autoStartLiveAndBroadcastIfNeeded`, `triggerBroadcastPickerIfNeeded`, `startLiveSession`) để tự động bật `CC Bật Live (PiP)` khi mở app và tự động mở sẵn bảng hệ thống `RPSystemBroadcastPickerView` nếu đang ở chế độ `Nội Bộ Mọi App` (`.broadcastInternal`).
+  - CI run `48956760582` passed (5m25s) và đã tải IPA về `E:\Downloads\HelloTalkLiveCaption.ipa` (501,325 bytes).
 - **Quyết định quan trọng (Key Decisions):**
-  - Giữ các bản rollback ổn định: `stable/v1.2.15-ios` (`E:\Downloads\HelloTalkLiveCaption-v1.2.15-ios.ipa`) và `stable/v1.2.7-ios`.
+  - Apple ReplayKit bắt buộc 1 chạm xác nhận "Bắt đầu truyền phát" từ người dùng nên app tự động bật sẵn sheet hệ thống thay vì silent start.
+  - Chỉ tự động mở bảng Truyền phát khi `inputMode == .broadcastInternal` và `!isBroadcastRunning`; các chế độ Mic ngoài chỉ tự bật Live (PiP).
 - **Bước tiếp theo (Next Steps):**
-  - Chờ GitHub Actions build & test `v1.2.31-ios` trên `main`, tải `.ipa` mới về cài qua Sideloadly để kiểm tra trên iPhone 14 Plus + Soundcore R50i NC.
+  1. Sideload `E:\Downloads\HelloTalkLiveCaption.ipa` (`v1.2.40-ios`) lên iPhone và kiểm tra thứ tự live Transcript + luồng tự bật Live/Broadcast khi mở app.
