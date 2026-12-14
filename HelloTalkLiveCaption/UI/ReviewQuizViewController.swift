@@ -500,7 +500,7 @@ final class ReviewQuizViewController: UIViewController {
     private func evaluatePronunResult(heard: String, segments: [PronunciationEvaluator.SpokenWordSegment]) {
         guard currentIndex < questions.count else { return }
         let q = questions[currentIndex]
-        let eval = PronunciationEvaluator.evaluate(target: q.entry.english, heard: heard, segments: segments)
+        let eval = PronunciationEvaluator.evaluate(target: q.entry.english, heardText: heard, segments: segments)
         heardLabel.text = heard.isEmpty ? "Chưa nghe rõ giọng đọc." : "Bạn đọc: \"\(heard)\""
         let passed = eval.scorePercent >= 70
         if passed && !hasAnsweredCurrent {
