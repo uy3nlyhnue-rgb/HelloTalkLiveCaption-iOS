@@ -8,6 +8,8 @@ import Darwin
 final class AudioRingBridge {
     static let appGroupIdentifier = "group.com.hellotalk.livecaption"
     private static let fileName = "ht_pcm_ring.bin"
+    /// Separate ring carrying the user's own microphone (.audioMic) for live self pronunciation check.
+    static let micFileName = "ht_mic_ring.bin"
     private static let headerBytes = 16
     private static let ringCapacitySamples = 16000 * 4 // 4 seconds @ 16kHz (~128 KB)
     private static let totalFileBytes = headerBytes + ringCapacitySamples * MemoryLayout<Int16>.size
@@ -15,13 +17,13 @@ final class AudioRingBridge {
     private var fd: Int32 = -1
     private var readCursor: UInt64 = 0
 
-    static func openIfAvailable(resetHeader: Bool) -> AudioRingBridge? {
+    static func openIfAvailable(resetHeader: Bool, named name: String = fileName) -> AudioRingBridge? {
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
             return nil
         }
         let cacheDir = container.appendingPathComponent("Library/Caches", isDirectory: true)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        return openFile(at: cacheDir.appendingPathComponent(fileName), resetHeader: resetHeader)
+        return openFile(at: cacheDir.appendingPathComponent(name), resetHeader: resetHeader)
     }
 
     static func openFile(at fileURL: URL, resetHeader: Bool) -> AudioRingBridge? {
@@ -89,6 +91,10 @@ final class AudioRingBridge {
     func readAvailableSamples(into buffer: inout [Int16]) -> Int {
         guard fd >= 0 else { return 0 }
         let writeIdx = readWriteIndex()
+        if writeIdx < readCursor {
+            // Writer restarted (new broadcast reset the header) -> follow it instead of stalling.
+            readCursor = writeIdx
+        }
         guard writeIdx > readCursor else { return 0 }
 
         var available = Int(writeIdx - readCursor)

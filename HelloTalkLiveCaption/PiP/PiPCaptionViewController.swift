@@ -110,6 +110,11 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var lookupPhoneticText = ""
     private(set) var lookupMeaningText = ""
     private(set) var detectedNoticeText = ""
+    private(set) var selfCheckSpoken = ""
+    private(set) var selfCheckUnclear: [String] = []
+    private(set) var selfCheckSuggestion = ""
+    private(set) var isSelfCheckLive = false
+    private var selfCheckHideWorkItem: DispatchWorkItem?
 
     private(set) var displayMode: CaptionDisplayMode = .bilingual
     var isTranslateVisible: Bool { displayMode != .originalOnly }
@@ -435,6 +440,54 @@ final class PiPCaptionContentViewController: UIViewController {
         }
     }
 
+    /// Live self pronunciation check banner (user's own mic in the voice room).
+    /// `isLive` = still speaking (partial text). Final shows unclear words in red + suggestion, auto-hides.
+    func updateSelfSpeechCheck(spoken: String, unclearWords: [String], suggestion: String?, isLive: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.selfCheckHideWorkItem?.cancel()
+            self.selfCheckSpoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.selfCheckUnclear = unclearWords
+            self.selfCheckSuggestion = suggestion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.isSelfCheckLive = isLive
+            let hideItem = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                self.selfCheckSpoken = ""
+                self.selfCheckUnclear = []
+                self.selfCheckSuggestion = ""
+                self.isSelfCheckLive = false
+                self.onStateUpdated?()
+            }
+            self.selfCheckHideWorkItem = hideItem
+            DispatchQueue.main.asyncAfter(deadline: .now() + (isLive ? 4.0 : 7.0), execute: hideItem)
+            self.onStateUpdated?()
+        }
+    }
+
+    /// Builds "🗣️ Bạn: ..." with unclear words highlighted red + underlined.
+    static func selfCheckAttributedLine(spoken: String, unclearWords: [String], isLive: Bool, style: NSParagraphStyle) -> NSAttributedString {
+        let baseFont = UIFont.systemFont(ofSize: 12.5, weight: .bold)
+        let out = NSMutableAttributedString(
+            string: isLive ? "🗣️ Bạn đang nói: " : "🗣️ Bạn: ",
+            attributes: [.font: baseFont, .foregroundColor: UIColor(white: 0.85, alpha: 1), .paragraphStyle: style]
+        )
+        var pending = Set(unclearWords.map { $0.lowercased() })
+        let words = normalizeWrappableText(spoken).split(separator: " ", omittingEmptySubsequences: true)
+        for (i, w) in words.enumerated() {
+            let key = String(w).lowercased().trimmingCharacters(in: .punctuationCharacters)
+            let isBad = !isLive && (pending.contains(key) || pending.contains(String(w).lowercased()))
+            if isBad { pending.remove(key) }
+            var attrs: [NSAttributedString.Key: Any] = [
+                .font: baseFont,
+                .foregroundColor: isBad ? UIColor(red: 248/255, green: 113/255, blue: 113/255, alpha: 1) : UIColor.white,
+                .paragraphStyle: style
+            ]
+            if isBad { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            out.append(NSAttributedString(string: (i > 0 ? " " : "") + String(w), attributes: attrs))
+        }
+        return out
+    }
+
     func showLanguageDetectedBanner(badge: String, nameVi: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -720,6 +773,51 @@ final class PiPCaptionContentViewController: UIViewController {
                 titleAttr: titleAttr, titleH: titleH, titleTruncated: natTargetH > maxTargetH,
                 subAttr: subAttr, subH: subH, subTruncated: subTruncated,
                 bgColor: bg, borderColor: nil,
+                bannerH: bannerH, innerW: innerW, bannerPadX: bannerPadX, bannerPadY: bannerPadY, interGap: interGap
+            )
+        }
+
+        if !selfCheckSpoken.isEmpty {
+            let titleAttr = Self.selfCheckAttributedLine(
+                spoken: selfCheckSpoken, unclearWords: selfCheckUnclear, isLive: isSelfCheckLive, style: bannerStyle
+            )
+            let maxTitleH: CGFloat = logicalHeight <= 130 ? 32 : 52
+            let natTitleH = ceil(titleAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+            let titleH = min(maxTitleH, natTitleH)
+
+            var subAttr: NSAttributedString?
+            var subH: CGFloat = 0
+            var subTruncated = false
+            if !isSelfCheckLive {
+                let subText: String
+                if !selfCheckSuggestion.isEmpty {
+                    subText = "✅ Nên nói: \(selfCheckSuggestion)"
+                } else if selfCheckUnclear.isEmpty {
+                    subText = "✅ Phát âm rõ, câu ổn!"
+                } else {
+                    subText = "⚠️ Từ đỏ máy nghe chưa rõ, hãy luyện lại"
+                }
+                let sAttr = NSAttributedString(
+                    string: Self.normalizeWrappableText(subText),
+                    attributes: [
+                        .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
+                        .foregroundColor: UIColor(red: 250/255, green: 204/255, blue: 21/255, alpha: 1.0),
+                        .paragraphStyle: bannerStyle
+                    ]
+                )
+                let maxSubH: CGFloat = logicalHeight <= 130 ? 28 : 46
+                let natSubH = ceil(sAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
+                subH = min(maxSubH, natSubH)
+                subTruncated = natSubH > maxSubH
+                subAttr = sAttr
+            }
+            let interGap: CGFloat = subH > 0 ? 3 : 0
+            let bannerH = bannerPadY + titleH + interGap + subH + bannerPadY
+            return TopBannerContent(
+                titleAttr: titleAttr, titleH: titleH, titleTruncated: natTitleH > maxTitleH,
+                subAttr: subAttr, subH: subH, subTruncated: subTruncated,
+                bgColor: UIColor(red: 15/255, green: 23/255, blue: 42/255, alpha: 0.97),
+                borderColor: UIColor(red: 34/255, green: 197/255, blue: 94/255, alpha: 0.85),
                 bannerH: bannerH, innerW: innerW, bannerPadX: bannerPadX, bannerPadY: bannerPadY, interGap: interGap
             )
         }

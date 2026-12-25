@@ -46,6 +46,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var lastEpermNotifyTime: CFAbsoluteTime = 0
     private var lastSilentNotifyTime: CFAbsoluteTime = 0
 
+    // User's own microphone (.audioMic) -> separate channel for live self pronunciation check.
+    // Read-only: we only consume buffers ReplayKit already delivers when the user turns Micro ON,
+    // never open/configure the mic ourselves, so HelloTalk VoIP keeps full control.
+    private let micUdpPort: UInt16 = 49212
+    private var micSockFd: Int32 = -1
+    private var micDestAddr = sockaddr_in()
+    private var micRing: AudioRingBridge?
+    private let micConverter = Int16Mono16kConverter()
+    private var didSignalMicSeen = false
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         broadcastStartTime = CFAbsoluteTimeGetCurrent()
         videoFramesSeen = 0
@@ -60,6 +69,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         cachedConverter = nil
         isBroadcastAlive = true
         tcpRetryCount = 0
+        didSignalMicSeen = false
+        micConverter.reset()
+        micRing = AudioRingBridge.openIfAvailable(resetHeader: true, named: AudioRingBridge.micFileName)
+        if micRing == nil { openMicUdpSocket() }
 
         ringBridge = AudioRingBridge.openIfAvailable(resetHeader: true)
         if ringBridge != nil {
@@ -81,6 +94,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
         postDarwinNotification("com.hellotalk.livecaption.broadcast.stopped")
         ringBridge?.close()
         ringBridge = nil
+        micRing?.close()
+        micRing = nil
+        if micSockFd >= 0 {
+            Darwin.close(micSockFd)
+            micSockFd = -1
+        }
         closeTcpConnection()
         closeUdpSocket()
     }
@@ -98,7 +117,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
             return
         }
 
-        // Ignore .audioMic completely so HelloTalk keeps full VoIP mic/network control.
+        if sampleBufferType == .audioMic {
+            forwardMicBuffer(sampleBuffer)
+            return
+        }
         guard sampleBufferType == .audioApp else { return }
         audioAppBuffersSeen += 1
         if !didSignalAudioAppSeen {
@@ -325,6 +347,46 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
+    private func forwardMicBuffer(_ sampleBuffer: CMSampleBuffer) {
+        guard isBroadcastAlive, let samples = micConverter.convert(sampleBuffer), !samples.isEmpty else { return }
+        if !didSignalMicSeen {
+            didSignalMicSeen = true
+            postDarwinNotification("com.hellotalk.livecaption.broadcast.mic.seen")
+        }
+        if let ring = micRing {
+            _ = samples.withUnsafeBufferPointer { ptr -> Bool in
+                guard let base = ptr.baseAddress else { return false }
+                return ring.writeSamples(base, count: ptr.count)
+            }
+            return
+        }
+        guard micSockFd >= 0 else { return }
+        var offset = 0
+        while offset < samples.count {
+            let count = min(1024, samples.count - offset)
+            samples.withUnsafeBufferPointer { bufPtr in
+                guard let base = bufPtr.baseAddress else { return }
+                withUnsafePointer(to: &micDestAddr) { addrPtr in
+                    addrPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+                        _ = Darwin.sendto(micSockFd, base.advanced(by: offset), count * MemoryLayout<Int16>.size, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+            }
+            offset += count
+        }
+    }
+
+    private func openMicUdpSocket() {
+        micSockFd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard micSockFd >= 0 else { return }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = micUdpPort.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        micDestAddr = addr
+    }
+
     private func signalTransportOnce(_ name: String) {
         if signalledTransport != name {
             signalledTransport = name
@@ -335,5 +397,53 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private func postDarwinNotification(_ name: String) {
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         CFNotificationCenterPostNotification(center, CFNotificationName(name as CFString), nil, nil, true)
+    }
+}
+
+/// Converts any ReplayKit PCM CMSampleBuffer to 16kHz mono Int16 (used for the .audioMic channel).
+final class Int16Mono16kConverter {
+    private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
+    private var cachedSourceFormat: AVAudioFormat?
+    private var cachedConverter: AVAudioConverter?
+
+    func reset() {
+        cachedSourceFormat = nil
+        cachedConverter = nil
+    }
+
+    func convert(_ sampleBuffer: CMSampleBuffer) -> [Int16]? {
+        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer) else { return nil }
+        let srcFormat = AVAudioFormat(cmAudioFormatDescription: formatDesc)
+        guard srcFormat.sampleRate > 0, srcFormat.channelCount > 0 else { return nil }
+        let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
+        guard frameCount > 0,
+              let srcBuffer = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: frameCount) else { return nil }
+        srcBuffer.frameLength = frameCount
+        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
+            sampleBuffer, at: 0, frameCount: Int32(frameCount), into: srcBuffer.mutableAudioBufferList
+        )
+        guard status == noErr else { return nil }
+
+        if cachedSourceFormat != srcFormat || cachedConverter == nil {
+            cachedSourceFormat = srcFormat
+            cachedConverter = AVAudioConverter(from: srcFormat, to: targetFormat)
+        }
+        guard let converter = cachedConverter else { return nil }
+        let ratio = 16000.0 / max(8000.0, srcFormat.sampleRate)
+        let outCap = AVAudioFrameCount(Double(frameCount) * ratio + 32)
+        guard let dst = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else { return nil }
+        var consumed = false
+        var convError: NSError?
+        converter.convert(to: dst, error: &convError) { _, outStatus in
+            if consumed {
+                outStatus.pointee = .noDataNow
+                return nil
+            }
+            consumed = true
+            outStatus.pointee = .haveData
+            return srcBuffer
+        }
+        guard convError == nil, dst.frameLength > 0, let ptr = dst.int16ChannelData?[0] else { return nil }
+        return Array(UnsafeBufferPointer(start: ptr, count: Int(dst.frameLength)))
     }
 }

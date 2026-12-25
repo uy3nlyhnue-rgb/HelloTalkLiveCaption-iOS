@@ -2151,3 +2151,285 @@ final class SpeechManager: NSObject {
         }
     }
 }
+
+// MARK: - Live Self Pronunciation Monitor (user's own mic via ReplayKit .audioMic)
+
+/// Listens to the user's own microphone stream forwarded by the Broadcast extension
+/// (App Group ring `ht_mic_ring.bin`, or UDP 127.0.0.1:49212 on free sideload builds),
+/// runs a separate en-US recognizer per utterance and reports word confidences.
+/// Never touches AVAudioSession, so the voice room app keeps full mic control.
+final class SelfSpeechMonitor {
+    static let shared = SelfSpeechMonitor()
+    static let udpPort: UInt16 = 49212
+    static let enabledKey = "self_pronunciation_check_enabled"
+
+    /// Words with confidence below this (and > 0) are flagged as unclear.
+    static let unclearThreshold: Double = 0.5
+
+    var onPartial: ((String) -> Void)?
+    var onFinal: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+    }
+
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+    private let lock = NSLock()
+    private var running = false
+    private var ring: AudioRingBridge?
+    private var udpFd: Int32 = -1
+    private var thread: Thread?
+    private var timer: DispatchSourceTimer?
+
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var task: SFSpeechRecognitionTask?
+    private var generation: UInt64 = 0
+    private var taskStart: CFAbsoluteTime = 0
+    private var lastVoiceTime: CFAbsoluteTime = 0
+    private var finishingSince: CFAbsoluteTime = 0
+    private var latestText = ""
+    private var latestSegments: [PronunciationEvaluator.SpokenWordSegment] = []
+    private var preRoll: [AVAudioPCMBuffer] = []
+
+    private init() {}
+
+    func start() {
+        lock.lock()
+        guard !running, Self.isEnabled else { lock.unlock(); return }
+        running = true
+        lock.unlock()
+
+        if let bridge = AudioRingBridge.openIfAvailable(resetHeader: false, named: AudioRingBridge.micFileName) {
+            ring = bridge
+        }
+        openUdp()
+        let t = Thread { [weak self] in self?.readLoop() }
+        t.name = "HT-SelfMic"
+        t.qualityOfService = .userInitiated
+        thread = t
+        t.start()
+
+        let tm = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+        tm.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        tm.setEventHandler { [weak self] in self?.tick() }
+        tm.resume()
+        timer = tm
+    }
+
+    func stop() {
+        lock.lock()
+        guard running else { lock.unlock(); return }
+        running = false
+        let oldTask = task
+        let oldReq = request
+        task = nil
+        request = nil
+        generation &+= 1
+        preRoll.removeAll()
+        lock.unlock()
+        oldReq?.endAudio()
+        oldTask?.cancel()
+        timer?.cancel()
+        timer = nil
+        thread?.cancel()
+        thread = nil
+        ring?.close()
+        ring = nil
+        if udpFd >= 0 {
+            Darwin.close(udpFd)
+            udpFd = -1
+        }
+    }
+
+    private func openUdp() {
+        let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return }
+        var reuse: Int32 = 1
+        Darwin.setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        Darwin.setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = Self.udpPort.bigEndian
+        addr.sin_addr.s_addr = INADDR_ANY.bigEndian
+        let ok = withUnsafePointer(to: &addr) { ptr -> Int32 in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard ok == 0 else { Darwin.close(fd); return }
+        var tv = timeval(tv_sec: 0, tv_usec: 20_000)
+        Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        udpFd = fd
+    }
+
+    private func readLoop() {
+        var samples = [Int16](repeating: 0, count: 4096)
+        var raw = [UInt8](repeating: 0, count: 4096)
+        while !Thread.current.isCancelled {
+            lock.lock()
+            let alive = running
+            lock.unlock()
+            guard alive else { break }
+
+            var got = false
+            if let bridge = ring {
+                let n = bridge.readAvailableSamples(into: &samples)
+                if n > 0 {
+                    got = true
+                    samples.withUnsafeBufferPointer { if let b = $0.baseAddress { feed(b, count: n) } }
+                }
+            }
+            if udpFd >= 0 {
+                let n = Darwin.recv(udpFd, &raw, raw.count, 0)
+                if n > 1 {
+                    got = true
+                    raw.withUnsafeBytes { ptr in
+                        let s = ptr.bindMemory(to: Int16.self)
+                        if let b = s.baseAddress { feed(b, count: n / 2) }
+                    }
+                }
+            }
+            if !got && udpFd < 0 {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+    }
+
+    private func feed(_ src: UnsafePointer<Int16>, count: Int) {
+        guard count > 0,
+              let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+              let dst = buf.floatChannelData?[0] else { return }
+        buf.frameLength = AVAudioFrameCount(count)
+        var sumSq: Float = 0
+        for i in 0..<count {
+            let f = Float(src[i]) / 32768.0
+            dst[i] = f
+            sumSq += f * f
+        }
+        let rms = sqrt(sumSq / Float(count))
+        let now = CFAbsoluteTimeGetCurrent()
+
+        lock.lock()
+        if rms > 0.012 {
+            lastVoiceTime = now
+            if request == nil && finishingSince == 0 {
+                lock.unlock()
+                beginTask()
+                lock.lock()
+            }
+        }
+        if let req = request, finishingSince == 0 {
+            req.append(buf)
+        } else if request == nil {
+            preRoll.append(buf)
+            if preRoll.count > 12 { preRoll.removeFirst(preRoll.count - 12) }
+        }
+        lock.unlock()
+    }
+
+    private func beginTask() {
+        guard let recognizer = recognizer, recognizer.isAvailable else { return }
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        req.taskHint = .dictation
+        if recognizer.supportsOnDeviceRecognition {
+            req.requiresOnDeviceRecognition = true
+        }
+
+        lock.lock()
+        generation &+= 1
+        let gen = generation
+        request = req
+        taskStart = CFAbsoluteTimeGetCurrent()
+        finishingSince = 0
+        latestText = ""
+        latestSegments = []
+        let pre = preRoll
+        preRoll.removeAll()
+        lock.unlock()
+
+        pre.forEach { req.append($0) }
+
+        let newTask = recognizer.recognitionTask(with: req) { [weak self] result, error in
+            guard let self = self else { return }
+            self.lock.lock()
+            let current = (self.generation == gen)
+            self.lock.unlock()
+            guard current else { return }
+
+            if let res = result {
+                let text = res.bestTranscription.formattedString
+                let segs = res.bestTranscription.segments.map {
+                    PronunciationEvaluator.SpokenWordSegment(
+                        word: $0.substring,
+                        confidence: Double($0.confidence),
+                        alternatives: $0.alternativeSubstrings
+                    )
+                }
+                self.lock.lock()
+                self.latestText = text
+                self.latestSegments = segs
+                self.lock.unlock()
+                if res.isFinal {
+                    self.deliver(gen: gen)
+                } else if !text.isEmpty {
+                    DispatchQueue.main.async { self.onPartial?(text) }
+                }
+            } else if error != nil {
+                self.deliver(gen: gen)
+            }
+        }
+
+        lock.lock()
+        if generation == gen { task = newTask } else { newTask.cancel() }
+        lock.unlock()
+    }
+
+    /// Silence / length watchdog: ends the utterance so Apple returns final per-word confidences.
+    private func tick() {
+        let now = CFAbsoluteTimeGetCurrent()
+        lock.lock()
+        guard running, let req = request else { lock.unlock(); return }
+        let gen = generation
+        if finishingSince == 0 {
+            let silent = (now - lastVoiceTime) > 1.1
+            let tooLong = (now - taskStart) > 45
+            if (silent && !latestText.isEmpty) || tooLong || (silent && (now - taskStart) > 6) {
+                finishingSince = now
+                lock.unlock()
+                req.endAudio()
+                return
+            }
+        } else if (now - finishingSince) > 2.0 {
+            lock.unlock()
+            deliver(gen: gen) // final result never arrived: use latest partial
+            return
+        }
+        lock.unlock()
+    }
+
+    private func deliver(gen: UInt64) {
+        lock.lock()
+        guard generation == gen, request != nil else { lock.unlock(); return }
+        let text = latestText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let segs = latestSegments
+        let oldTask = task
+        request = nil
+        task = nil
+        finishingSince = 0
+        latestText = ""
+        latestSegments = []
+        generation &+= 1
+        lock.unlock()
+        oldTask?.cancel()
+        guard !text.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in self?.onFinal?(text, segs) }
+    }
+
+    /// Words Apple was not confident about (likely mispronounced). Pure helper for UI + tests.
+    static func unclearWords(in segments: [PronunciationEvaluator.SpokenWordSegment]) -> [String] {
+        segments.filter { $0.confidence > 0 && $0.confidence < unclearThreshold }.map { $0.word }
+    }
+}

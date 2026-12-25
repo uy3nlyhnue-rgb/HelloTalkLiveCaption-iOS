@@ -944,4 +944,23 @@ final class CaptionLogicTests: XCTestCase {
         XCTAssertTrue(speakerOpts.contains(.allowBluetoothA2DP))
         XCTAssertFalse(speakerOpts.contains(.allowBluetooth))
     }
+
+    func testSelfSpeechUnclearWordsAndPiPHighlight() {
+        let segs = [
+            PronunciationEvaluator.SpokenWordSegment(word: "I", confidence: 0.93),
+            PronunciationEvaluator.SpokenWordSegment(word: "think", confidence: 0.31),
+            PronunciationEvaluator.SpokenWordSegment(word: "so", confidence: 0.0)
+        ]
+        XCTAssertEqual(SelfSpeechMonitor.unclearWords(in: segs), ["think"])
+
+        let attr = PiPCaptionContentViewController.selfCheckAttributedLine(
+            spoken: "I think so", unclearWords: ["think"], isLive: false, style: NSParagraphStyle()
+        )
+        let ns = attr.string as NSString
+        let r = ns.range(of: "think")
+        XCTAssertNotEqual(r.location, NSNotFound)
+        XCTAssertNotNil(attr.attribute(.underlineStyle, at: r.location, effectiveRange: nil))
+        let okRange = ns.range(of: "so")
+        XCTAssertNil(attr.attribute(.underlineStyle, at: okRange.location, effectiveRange: nil))
+    }
 }

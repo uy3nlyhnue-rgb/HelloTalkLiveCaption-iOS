@@ -1379,6 +1379,12 @@ final class MainViewController: UIViewController {
         SpeechManager.shared.onRecognitionConfidence = { conf in
             PiPManager.shared.contentVC.setRecognitionConfidence(conf)
         }
+        SelfSpeechMonitor.shared.onPartial = { spoken in
+            PiPManager.shared.contentVC.updateSelfSpeechCheck(spoken: spoken, unclearWords: [], suggestion: nil, isLive: true)
+        }
+        SelfSpeechMonitor.shared.onFinal = { [weak self] spoken, segments in
+            self?.handleSelfSpeechFinal(spoken: spoken, segments: segments)
+        }
         transcriptScroll.delegate = self
         scrollToLatestButton.addTarget(self, action: #selector(onScrollToLatestTapped), for: .touchUpInside)
         SpeechManager.shared.onSpeakerTurnPause = { [weak self] in
@@ -1390,6 +1396,11 @@ final class MainViewController: UIViewController {
         SpeechManager.shared.onBroadcastStateChanged = { [weak self] active in
             guard let self = self else { return }
             self.updateRouteIndicator()
+            if active {
+                SelfSpeechMonitor.shared.start()
+            } else {
+                SelfSpeechMonitor.shared.stop()
+            }
             if active {
                 self.signalStatusLabel.text = "📡 Đã bật Truyền Phát! Đang tự chạy Live (PiP)..."
                 self.signalStatusLabel.textColor = HTTheme.greenLive
@@ -2523,8 +2534,45 @@ final class MainViewController: UIViewController {
         }
     }
 
+    /// User's own sentence spoken in the voice room (ReplayKit Micro ON): flag unclear words + suggest a better sentence.
+    private func handleSelfSpeechFinal(spoken: String, segments: [PronunciationEvaluator.SpokenWordSegment]) {
+        let unclear = SelfSpeechMonitor.unclearWords(in: segments)
+        PiPManager.shared.contentVC.updateSelfSpeechCheck(spoken: spoken, unclearWords: unclear, suggestion: nil, isLive: false)
+        let note = unclear.isEmpty
+            ? "✅ Phát âm rõ"
+            : "⚠️ Máy nghe chưa rõ: " + unclear.joined(separator: ", ")
+        let turnId = appendTranscriptTurn(
+            english: spoken,
+            vietnamese: note,
+            accentColor: HTTheme.greenLive,
+            speakerTag: "🗣️ Bạn"
+        )
+        guard AutoLanguageDetector.wordCount(of: spoken) >= 2 else { return }
+        TranslationManager.shared.correctConversationalEnglish(spoken) { [weak self] result in
+            guard let self = self, let res = result else { return }
+            let fixed = res.correctedEnglish.trimmingCharacters(in: .whitespacesAndNewlines)
+            let changed = res.hasChanges && !fixed.isEmpty &&
+                fixed.lowercased().trimmingCharacters(in: .punctuationCharacters) !=
+                spoken.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            PiPManager.shared.contentVC.updateSelfSpeechCheck(
+                spoken: spoken, unclearWords: unclear, suggestion: changed ? fixed : nil, isLive: false
+            )
+            var lines = [note]
+            if changed { lines.append("✅ Nên nói: \(fixed)") }
+            if !res.vietnameseMeaning.isEmpty { lines.append("🇻🇳 \(res.vietnameseMeaning)") }
+            self.updateTranscriptTurnSourceAndTranslation(
+                turnId: turnId,
+                sourceText: spoken,
+                vietnamese: lines.joined(separator: "\n"),
+                sourceBadge: SpeechManager.shared.currentAutoBadge,
+                copyableEnglish: changed ? fixed : spoken
+            )
+        }
+    }
+
     @objc private func onToggleLiveTapped() {
         if isRunning {
+            SelfSpeechMonitor.shared.stop()
             SpeechManager.shared.stopListening()
             PiPManager.shared.stopPiP()
             segmenter.reset()
