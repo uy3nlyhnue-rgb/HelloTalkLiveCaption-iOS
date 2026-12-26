@@ -418,7 +418,7 @@ final class MainViewController: UIViewController {
 
     private let apiKeyButton: UIButton = {
         let b = UIButton(type: .system)
-        b.setTitle("⚙", for: .normal)
+        b.setTitle("🔑 Dán API Key", for: .normal)
         b.setTitleColor(HTTheme.amber, for: .normal)
         b.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
         return b
@@ -426,7 +426,7 @@ final class MainViewController: UIViewController {
 
     private let helpButton: UIButton = {
         let b = UIButton(type: .system)
-        b.setTitle("❓", for: .normal)
+        b.setTitle("❓ Hướng dẫn", for: .normal)
         b.setTitleColor(HTTheme.skyCyan, for: .normal)
         b.titleLabel?.font = UIFont.systemFont(ofSize: 13, weight: .bold)
         return b
@@ -970,6 +970,8 @@ final class MainViewController: UIViewController {
     // MARK: - Settings Bottom Sheet
 
     @objc private func onSettingsTapped() {
+        let hasGemini = !(UserDefaults.standard.string(forKey: "gemini_api_key")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        apiKeyButton.setTitle(hasGemini ? "🔑 API Key (Đã lưu)" : "🔑 Dán API Key", for: .normal)
         let linksRow = UIStackView(arrangedSubviews: [apiKeyButton, helpButton])
         linksRow.axis = .horizontal
         linksRow.spacing = 16
@@ -1800,7 +1802,7 @@ final class MainViewController: UIViewController {
         """
         let alert = UIAlertController(title: "🎧 Hướng dẫn dùng cho Mọi App", message: msg, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Đã hiểu", style: .default))
-        present(alert, animated: true)
+        topPresenter().present(alert, animated: true)
     }
 
     @objc private func onThemeTapped() {
@@ -2484,6 +2486,14 @@ final class MainViewController: UIViewController {
         PiPManager.shared.contentVC.applyOpacity(pipOpacity)
     }
 
+    private func topPresenter() -> UIViewController {
+        var vc: UIViewController = self
+        while let next = vc.presentedViewController, !next.isBeingDismissed {
+            vc = next
+        }
+        return vc
+    }
+
     @objc private func onApiKeyTapped() {
         let alert = UIAlertController(
             title: "API Key AI (Tùy chọn miễn phí)",
@@ -2493,21 +2503,28 @@ final class MainViewController: UIViewController {
         alert.addTextField { tf in
             tf.placeholder = "Gemini Key (AIza...)"
             tf.text = UserDefaults.standard.string(forKey: "gemini_api_key")
+            tf.clearButtonMode = .whileEditing
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
         }
         alert.addTextField { tf in
             tf.placeholder = "Groq Whisper Key (gsk_...)"
             tf.text = UserDefaults.standard.string(forKey: "groq_api_key")
+            tf.clearButtonMode = .whileEditing
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
         }
-        alert.addAction(UIAlertAction(title: "Lưu", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "Lưu", style: .default) { [weak self] _ in
             let gemini = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let groq = (alert.textFields?.count ?? 0) > 1
                 ? (alert.textFields?[1].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
                 : ""
             UserDefaults.standard.set(gemini, forKey: "gemini_api_key")
             UserDefaults.standard.set(groq, forKey: "groq_api_key")
+            self?.apiKeyButton.setTitle(gemini.isEmpty ? "🔑 Dán API Key" : "🔑 API Key (Đã lưu)", for: .normal)
         })
         alert.addAction(UIAlertAction(title: "Hủy", style: .cancel))
-        present(alert, animated: true)
+        topPresenter().present(alert, animated: true)
     }
 
     private func autoStartLiveAndBroadcastIfNeeded() {
