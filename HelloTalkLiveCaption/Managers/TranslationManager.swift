@@ -196,7 +196,7 @@ final class TranslationManager {
         partialTaskLock.lock()
         let inFlight = isPartialInFlight
         let elapsed = CFAbsoluteTimeGetCurrent() - partialInFlightStartedAt
-        if inFlight && elapsed < 0.45 {
+        if inFlight && elapsed < 0.25 {
             // Keep the current in-flight HTTP request alive so continuous speech yields steady live updates,
             // and queue the newest text to fire immediately upon completion.
             pendingPartialRequest = (normalized, sl, cacheKey, completion)
@@ -286,7 +286,7 @@ final class TranslationManager {
             ]
             guard let url = comps?.url else { continue }
             var req = URLRequest(url: url)
-            req.timeoutInterval = 1.8
+            req.timeoutInterval = 1.4
             req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
 
             var taskRef: URLSessionDataTask?
@@ -765,14 +765,8 @@ final class TranslationManager {
             }
         }
 
-        let tryMyMemoryIfAvailable: () -> Void = { [weak self] in
-            guard let self = self,
-                  sl != "auto",
-                  CFAbsoluteTimeGetCurrent() >= self.myMemoryQuotaExhaustedUntil else { return }
-            self.queryMyMemoryFallback(text: text, from: sl, to: tl, cacheKey: cacheKey) { translated, rm in
-                completion(translated, rm, nil)
-            }
-        }
+        // MyMemory removed from the chain (daily quota warnings); on total failure we stay silent and keep the last good text.
+        let tryMyMemoryIfAvailable: () -> Void = { }
 
         let tryGeminiOrMyMemory: () -> Void = { [weak self] in
             let key = (UserDefaults.standard.string(forKey: "gemini_api_key") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -825,13 +819,13 @@ final class TranslationManager {
     }
 
     private func queryGeminiDirectFallback(text: String, targetCode: String, apiKey: String, completion: @escaping (String?) -> Void) {
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(apiKey)") else {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=\(apiKey)") else {
             completion(nil)
             return
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 4.0
+        req.timeoutInterval = 3.0
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let targetName = (targetCode == "vi") ? "tiếng Việt" : targetCode
         let prompt = "Dịch ngắn gọn, tự nhiên câu sau sang \(targetName). Chỉ trả về đúng bản dịch, không giải thích:\n\(text)"
@@ -914,13 +908,13 @@ final class TranslationManager {
         apiKey: String,
         completion: @escaping (String) -> Void
     ) {
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=\(apiKey)") else { return }
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=\(apiKey)") else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 3.0
+        req.timeoutInterval = 2.5
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let history = recentSentences.dropLast().suffix(3)
+        let history = recentSentences.dropLast().suffix(5)
         var ctxBlock = ""
         if !history.isEmpty {
             ctxBlock += "Ngữ cảnh các câu trước: " + history.map { "\"\($0)\"" }.joined(separator: " / ") + "\n"
@@ -931,12 +925,18 @@ final class TranslationManager {
             ctxBlock += "Tên riêng/thuật ngữ giữ nguyên, dùng nhất quán: " + glossary.suffix(12).joined(separator: ", ") + "\n"
         }
         let prompt = """
-        Dịch câu nói/nội dung sau sang tiếng Việt tự nhiên, ngắn gọn và sát ngữ cảnh (hội thoại, video, họp hoặc livestream).
+        Bạn là phiên dịch viên hội thoại đời thường (phòng voice HelloTalk). Dịch câu nói sau sang tiếng Việt như người Việt nói chuyện tự nhiên:
+        - Xưng hô thân mật, phù hợp ngữ cảnh (mình/bạn), không dịch word-by-word.
+        - Giữ nguyên tên riêng; thành ngữ/tiếng lóng dịch theo nghĩa thực tế.
+        - Câu gốc là kết quả nhận dạng giọng nói nên có thể sai từ đồng âm: hãy tự sửa theo ngữ cảnh trước khi dịch.
         \(ctxBlock)Câu gốc (\(sourceLanguage.displayNameVi)): "\(sourceText)"
         Bản nháp NMT: "\(draftVietnamese)"
         Chỉ trả về DUY NHẤT 1 câu tiếng Việt hoàn chỉnh, không giải thích, không ngoặc kép.
         """
-        let body: [String: Any] = ["contents": [["parts": [["text": prompt]]]]]
+        let body: [String: Any] = [
+            "contents": [["parts": [["text": prompt]]]],
+            "generationConfig": ["temperature": 0.2, "maxOutputTokens": 200]
+        ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         session.dataTask(with: req) { data, response, err in
