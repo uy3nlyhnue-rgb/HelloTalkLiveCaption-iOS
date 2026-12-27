@@ -37,6 +37,7 @@
 		110028 /* ReviewQuizEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100027 /* ReviewQuizEngine.swift */; };
 		110029 /* QuickComposeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100028 /* QuickComposeViewController.swift */; };
 		110030 /* ReviewQuizViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100029 /* ReviewQuizViewController.swift */; };
+		110031 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 100030 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -103,6 +104,7 @@
 		100027 /* ReviewQuizEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewQuizEngine.swift; sourceTree = "<group>"; };
 		100028 /* QuickComposeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickComposeViewController.swift; sourceTree = "<group>"; };
 		100029 /* ReviewQuizViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewQuizViewController.swift; sourceTree = "<group>"; };
+		100030 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -154,6 +156,7 @@
 				300005 /* Managers */,
 				300006 /* PiP */,
 				300007 /* UI */,
+				100030 /* Assets.xcassets */,
 				100007 /* LaunchScreen.storyboard */,
 				100011 /* Info.plist */,
 			);
@@ -342,6 +345,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				110007 /* LaunchScreen.storyboard in Resources */,
+				110031 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -489,6 +493,7 @@
 		600003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = HelloTalkLiveCaption/HelloTalkLiveCaption.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGNING_ALLOWED = NO;
@@ -508,6 +513,7 @@
 		600004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = HelloTalkLiveCaption/HelloTalkLiveCaption.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGNING_ALLOWED = NO;
