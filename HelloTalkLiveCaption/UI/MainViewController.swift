@@ -298,6 +298,9 @@ final class MainViewController: UIViewController {
 
     private var isRunning = false
     private var isPaused = false
+    private var wasBroadcastRunningWhenResignedActive = false
+    private var broadcastStoppedWhileInactive = false
+    private var lastBroadcastAutoPromptTime: CFAbsoluteTime = 0
     private var displayMode: CaptionDisplayMode = .bilingual
     private var isFilterFillers = true
     private var isAutoSpeakPtt = false
@@ -1281,6 +1284,39 @@ final class MainViewController: UIViewController {
         ) { [weak self] _ in
             self?.togglePiPVietnamesePtt()
         }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            if self.isRunning,
+               SpeechManager.shared.inputMode == .broadcastInternal,
+               SpeechManager.shared.isBroadcastRunning {
+                self.wasBroadcastRunningWhenResignedActive = true
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                guard let self = self else { return }
+                let droppedWhileAway = self.broadcastStoppedWhileInactive || self.wasBroadcastRunningWhenResignedActive
+                self.broadcastStoppedWhileInactive = false
+                self.wasBroadcastRunningWhenResignedActive = false
+                guard droppedWhileAway,
+                      self.isRunning,
+                      SpeechManager.shared.inputMode == .broadcastInternal,
+                      !SpeechManager.shared.isBroadcastRunning else { return }
+                let now = CFAbsoluteTimeGetCurrent()
+                guard (now - self.lastBroadcastAutoPromptTime) > 3.0 else { return }
+                self.lastBroadcastAutoPromptTime = now
+                self.triggerBroadcastPickerIfNeeded()
+            }
+        }
         PiPManager.shared.onPiPPlayPauseToggled = { [weak self] playing in
             guard let self = self else { return }
             guard self.isRunning else {
@@ -1399,8 +1435,15 @@ final class MainViewController: UIViewController {
             guard let self = self else { return }
             self.updateRouteIndicator()
             if active {
+                self.broadcastStoppedWhileInactive = false
+                self.wasBroadcastRunningWhenResignedActive = false
                 SelfSpeechMonitor.shared.start()
             } else {
+                if self.isRunning,
+                   SpeechManager.shared.inputMode == .broadcastInternal,
+                   (UIApplication.shared.applicationState != .active || self.wasBroadcastRunningWhenResignedActive) {
+                    self.broadcastStoppedWhileInactive = true
+                }
                 SelfSpeechMonitor.shared.stop()
             }
             if active {
@@ -2598,6 +2641,8 @@ final class MainViewController: UIViewController {
             currentActiveVi = ""
             isRunning = false
             isPaused = false
+            wasBroadcastRunningWhenResignedActive = false
+            broadcastStoppedWhileInactive = false
             refreshControlStripUI()
             toggleButton.setTitle("CC Bật Live (PiP)", for: .normal)
             toggleButton.backgroundColor = HTTheme.htBlue
