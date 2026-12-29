@@ -807,7 +807,7 @@ final class SpeechManager: NSObject {
                 stopBroadcastReceivers()
             }
             do {
-                try configureAudioSession(forVietnamesePtt: true)
+                try configureAudioSession(forVietnamesePtt: false, forEnglishCheck: true)
                 try startAudioEngineCapture()
             } catch {
                 isEnglishCheckActive = false
@@ -825,8 +825,8 @@ final class SpeechManager: NSObject {
             }
         } else {
             do {
-                try configureAudioSession(forVietnamesePtt: true)
-                if !audioEngine.isRunning || inputMode == .bluetoothHfpMic {
+                try configureAudioSession(forVietnamesePtt: false, forEnglishCheck: true)
+                if !audioEngine.isRunning {
                     try startAudioEngineCapture()
                 }
             } catch {
@@ -975,11 +975,42 @@ final class SpeechManager: NSObject {
 
     // MARK: - AVAudioSession Configuration
 
-    private func configureAudioSession(forVietnamesePtt: Bool, forceActivate: Bool = true) throws {
+    /// Configures audio routing so sample TTS plays clearly through the active headphones
+    /// or the bottom loudspeaker (never the quiet earpiece receiver) when in Phone Mic mode.
+    func prepareAudioSessionForSamplePlayback() {
         let session = AVAudioSession.sharedInstance()
-        // Never hijack Bluetooth HFP during Vietnamese PTT when user is in A2DP/Broadcast mode:
-        // keep built-in iPhone mic for clean private Vietnamese capture while earbuds stay on A2DP.
-        let effectiveMode: AudioInputMode = forVietnamesePtt ? .speakerA2DP : inputMode
+        let hasActiveExternalOutput = session.currentRoute.outputs.contains {
+            Self.isExternalHeadphonePortType($0.portType)
+        }
+        if !isListening {
+            try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
+            try? session.setActive(true, options: [])
+            return
+        }
+        if inputMode == .speakerA2DP {
+            let sharedOpts = Self.resolvedPlayAndRecordOptions(
+                hasHeadphones: hasActiveExternalOutput,
+                allowBluetoothHfp: false,
+                mixWithOthers: true
+            )
+            try? session.setCategory(.playAndRecord, mode: .default, options: sharedOpts)
+            try? session.setActive(true, options: [])
+            try? session.overrideOutputAudioPort(hasActiveExternalOutput ? .none : .speaker)
+        }
+    }
+
+    private func configureAudioSession(forVietnamesePtt: Bool, forEnglishCheck: Bool = false, forceActivate: Bool = true) throws {
+        let session = AVAudioSession.sharedInstance()
+        // Keep Bluetooth HFP when user explicitly selected Bluetooth Mic mode for English practice;
+        // otherwise use built-in iPhone mic so A2DP/Broadcast audio stays clean.
+        let effectiveMode: AudioInputMode
+        if forEnglishCheck {
+            effectiveMode = (inputMode == .bluetoothHfpMic) ? .bluetoothHfpMic : .speakerA2DP
+        } else if forVietnamesePtt {
+            effectiveMode = .speakerA2DP
+        } else {
+            effectiveMode = inputMode
+        }
         let hasHeadphones = hasExternalHeadphoneConnected
 
         switch effectiveMode {
@@ -1047,6 +1078,7 @@ final class SpeechManager: NSObject {
                 allowBluetoothHfp: true,
                 mixWithOthers: true
             )
+            try? session.overrideOutputAudioPort(.none)
             try applyAudioSessionIfNeeded(
                 session: session,
                 category: .playAndRecord,

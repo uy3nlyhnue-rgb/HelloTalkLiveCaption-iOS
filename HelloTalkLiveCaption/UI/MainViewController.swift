@@ -3513,9 +3513,11 @@ extension MainViewController {
             let txt = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !txt.isEmpty else { return }
             if tts.isSpeaking { tts.stopSpeaking(at: .immediate) }
+            SpeechManager.shared.prepareAudioSessionForSamplePlayback()
             let utter = AVSpeechUtterance(string: txt)
             utter.voice = AVSpeechSynthesisVoice(language: "en-US")
             utter.rate = 0.45
+            utter.volume = 1.0
             tts.speak(utter)
         }
 
