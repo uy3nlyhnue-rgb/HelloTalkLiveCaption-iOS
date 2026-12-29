@@ -2976,7 +2976,7 @@ extension MainViewController {
         }
     }
 
-    fileprivate final class PronunciationPracticeViewController: UIViewController, UITextFieldDelegate {
+    fileprivate final class PronunciationPracticeViewController: UIViewController, UITextFieldDelegate, UITextViewDelegate {
         private let initialTarget: String
         private let tts = AVSpeechSynthesizer()
         private let scrollView = UIScrollView()
@@ -2992,7 +2992,8 @@ extension MainViewController {
         private let viUseBtn = UIButton(type: .system)
         private let viSaveBtn = UIButton(type: .system)
 
-        private let targetField = UITextField()
+        private let targetField = UITextView()
+        private let targetPlaceholderLabel = UILabel()
         private let saveSentenceBtn = UIButton(type: .system)
         private let targetMeaningLabel = UILabel()
         private let phoneticHintLabel = UILabel()
@@ -3061,20 +3062,32 @@ extension MainViewController {
             let viCard = buildViToEnCard()
 
             targetField.text = initialTarget
-            targetField.placeholder = "Nhập câu Tiếng Anh muốn luyện (hoặc để trống đọc tự do)..."
             targetField.textColor = HTTheme.textPrimary
             targetField.backgroundColor = HTTheme.surface
             targetField.layer.cornerRadius = 10
             targetField.layer.borderWidth = 1
             targetField.layer.borderColor = HTTheme.border.cgColor
             targetField.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-            targetField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
-            targetField.leftViewMode = .always
-            targetField.clearButtonMode = .whileEditing
+            targetField.isScrollEnabled = false
+            targetField.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+            targetField.textContainer.lineFragmentPadding = 2
+            targetField.textContainer.lineBreakMode = .byWordWrapping
             targetField.returnKeyType = .done
             targetField.delegate = self
-            targetField.addTarget(self, action: #selector(onTargetChanged), for: .editingChanged)
-            targetField.heightAnchor.constraint(equalToConstant: 42).isActive = true
+            targetField.heightAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
+
+            targetPlaceholderLabel.text = "Nhập câu Tiếng Anh muốn luyện (hoặc để trống đọc tự do)..."
+            targetPlaceholderLabel.textColor = HTTheme.textMuted.withAlphaComponent(0.75)
+            targetPlaceholderLabel.font = UIFont.systemFont(ofSize: 14, weight: .medium)
+            targetPlaceholderLabel.numberOfLines = 0
+            targetPlaceholderLabel.isUserInteractionEnabled = false
+            targetPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
+            targetField.addSubview(targetPlaceholderLabel)
+            NSLayoutConstraint.activate([
+                targetPlaceholderLabel.topAnchor.constraint(equalTo: targetField.topAnchor, constant: 10),
+                targetPlaceholderLabel.leadingAnchor.constraint(equalTo: targetField.leadingAnchor, constant: 10),
+                targetPlaceholderLabel.trailingAnchor.constraint(equalTo: targetField.frameLayoutGuide.trailingAnchor, constant: -10)
+            ])
 
             saveSentenceBtn.backgroundColor = HTTheme.surface
             saveSentenceBtn.layer.cornerRadius = 10
@@ -3086,6 +3099,7 @@ extension MainViewController {
 
             let targetRow = UIStackView(arrangedSubviews: [targetField, saveSentenceBtn])
             targetRow.axis = .horizontal
+            targetRow.alignment = .top
             targetRow.spacing = 8
 
             targetMeaningLabel.textColor = HTTheme.skyCyan
@@ -3299,6 +3313,7 @@ extension MainViewController {
 
         private func refreshTargetState() {
             let txt = (targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            targetPlaceholderLabel.isHidden = !txt.isEmpty
             if txt.isEmpty {
                 phoneticHintLabel.text = "🗣 Chế độ tự do: nói câu bất kỳ để xem máy nghe ra đúng không."
                 sampleBtn.isEnabled = false
@@ -3369,6 +3384,20 @@ extension MainViewController {
                 onTranslateViTapped()
             } else {
                 textField.resignFirstResponder()
+            }
+            return true
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            if textView === targetField {
+                onTargetChanged()
+            }
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if textView === targetField && text == "\n" {
+                textView.resignFirstResponder()
+                return false
             }
             return true
         }
