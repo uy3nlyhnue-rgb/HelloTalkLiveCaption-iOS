@@ -2248,6 +2248,7 @@ final class SelfSpeechMonitor {
     private var timer: DispatchSourceTimer?
     private var packetCount = 0
     private var lastStatusPushTime: CFAbsoluteTime = 0
+    private var maxRmsInWindow: Float = 0
     private var activeTransport = ""
 
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -2275,6 +2276,7 @@ final class SelfSpeechMonitor {
         packetCount = 0
         activeTransport = ""
         lastStatusPushTime = 0
+        maxRmsInWindow = 0
         lock.unlock()
 
         if let bridge = AudioRingBridge.openIfAvailable(resetHeader: false, named: AudioRingBridge.micFileName) {
@@ -2448,23 +2450,37 @@ final class SelfSpeechMonitor {
               let dst = buf.floatChannelData?[0] else { return }
         buf.frameLength = AVAudioFrameCount(count)
         var sumSq: Float = 0
+        var peak: Float = 0
         for i in 0..<count {
             let f = Float(src[i]) / 32768.0
-            dst[i] = f
+            let a = abs(f)
+            if a > peak { peak = a }
             sumSq += f * f
         }
-        let rms = sqrt(sumSq / Float(count))
+        let rawRms = sqrt(sumSq / Float(count))
+        // ReplayKit .audioMic is often much quieter than AVAudioEngine mic; apply gentle
+        // capped gain so Apple SFSpeechRecognizer clearly hears normal speaking volume.
+        let gain: Float = (rawRms > 0.002 && peak > 0.001)
+            ? min(4.0, 0.75 / peak)
+            : 1.0
+        for i in 0..<count {
+            let boosted = (Float(src[i]) / 32768.0) * gain
+            dst[i] = max(-0.98, min(0.98, boosted))
+        }
         let now = CFAbsoluteTimeGetCurrent()
 
         var statusToReport: String?
         lock.lock()
         packetCount += 1
         activeTransport = transport
+        if rawRms > maxRmsInWindow { maxRmsInWindow = rawRms }
         if packetCount == 1 || (now - lastStatusPushTime) >= 1.0 {
             lastStatusPushTime = now
-            statusToReport = String(format: "✓ Mic RK: đang nhận %@ (%d gói, RMS %.3f)", transport, packetCount, rms)
+            let shownRms = maxRmsInWindow
+            maxRmsInWindow = 0
+            statusToReport = String(format: "✓ Mic RK: %@ (%d gói, RMS %.3f)", transport, packetCount, shownRms)
         }
-        if rms > Self.voiceRmsThreshold {
+        if rawRms > Self.voiceRmsThreshold {
             lastVoiceTime = now
             if request == nil && finishingSince == 0 {
                 lock.unlock()
@@ -2534,7 +2550,15 @@ final class SelfSpeechMonitor {
                     DispatchQueue.main.async { self.onPartial?(text) }
                 }
             } else if let err = error {
-                if self.latestText.isEmpty {
+                let nsErr = err as NSError
+                let msgLower = err.localizedDescription.lowercased()
+                let isBenignNoSpeech = nsErr.code == 1110 ||
+                    nsErr.code == 203 ||
+                    nsErr.code == 216 ||
+                    nsErr.code == 301 ||
+                    msgLower.contains("no speech") ||
+                    msgLower.contains("cancel")
+                if self.latestText.isEmpty && !isBenignNoSpeech {
                     self.reportExternalStatus("⚠ Mic RK: lỗi EN (\(err.localizedDescription))")
                 }
                 self.deliver(gen: gen)
