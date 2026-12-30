@@ -2224,7 +2224,7 @@ final class SelfSpeechMonitor {
 
     /// Words with confidence below this (and > 0) are flagged as unclear.
     static let unclearThreshold: Double = 0.5
-    static let voiceRmsThreshold: Float = 0.005
+    static let voiceRmsThreshold: Float = 0.008
 
     var onPartial: ((String) -> Void)?
     var onFinal: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
@@ -2251,6 +2251,9 @@ final class SelfSpeechMonitor {
     private var maxRmsInWindow: Float = 0
     private var lastDiagTag = "WAIT"
     private var activeTransport = ""
+    private var nextTaskAllowedTime: CFAbsoluteTime = 0
+    private var consecutiveErrors = 0
+    private var isStartingTask = false
 
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -2279,6 +2282,9 @@ final class SelfSpeechMonitor {
         lastStatusPushTime = 0
         maxRmsInWindow = 0
         lastDiagTag = "WAIT"
+        nextTaskAllowedTime = 0
+        consecutiveErrors = 0
+        isStartingTask = false
         lock.unlock()
 
         if let bridge = AudioRingBridge.openIfAvailable(resetHeader: false, named: AudioRingBridge.micFileName) {
@@ -2340,6 +2346,23 @@ final class SelfSpeechMonitor {
         params.allowLocalEndpointReuse = true
         guard let port = NWEndpoint.Port(rawValue: Self.tcpPort),
               let listener = try? NWListener(using: params, on: port) else { return }
+        listener.stateUpdateHandler = { [weak self] state in
+            guard let self = self else { return }
+            if case .failed = state {
+                self.lock.lock()
+                let alive = self.running
+                self.lock.unlock()
+                if alive {
+                    self.tcpQueue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        guard let self = self else { return }
+                        self.lock.lock()
+                        let stillAlive = self.running
+                        self.lock.unlock()
+                        if stillAlive { self.startTcpListener() }
+                    }
+                }
+            }
+        }
         listener.newConnectionHandler = { [weak self] conn in
             guard let self = self else { return }
             self.lock.lock()
@@ -2485,11 +2508,13 @@ final class SelfSpeechMonitor {
         }
         if rawRms > Self.voiceRmsThreshold {
             lastVoiceTime = now
-            if request == nil && finishingSince == 0 {
+            if request == nil && finishingSince == 0 && !isStartingTask && now >= nextTaskAllowedTime {
+                isStartingTask = true
                 lock.unlock()
                 if let msg = statusToReport { reportExternalStatus(msg) }
                 beginTask()
                 lock.lock()
+                isStartingTask = false
                 statusToReport = nil
             }
         }
@@ -2547,6 +2572,7 @@ final class SelfSpeechMonitor {
                 self.latestText = text
                 self.latestSegments = segs
                 self.lastDiagTag = text.isEmpty ? "EMPTY" : "TX"
+                if !text.isEmpty { self.consecutiveErrors = 0 }
                 self.lock.unlock()
                 if res.isFinal {
                     self.deliver(gen: gen)
@@ -2564,6 +2590,9 @@ final class SelfSpeechMonitor {
                     msgLower.contains("cancel")
                 self.lock.lock()
                 self.lastDiagTag = "E\(nsErr.code)"
+                self.consecutiveErrors += 1
+                let backoff = isBenignNoSpeech ? 0.6 : min(3.0, 0.8 * Double(self.consecutiveErrors))
+                self.nextTaskAllowedTime = CFAbsoluteTimeGetCurrent() + backoff
                 self.lock.unlock()
                 if self.latestText.isEmpty && !isBenignNoSpeech {
                     self.reportExternalStatus("⚠ Mic RK: lỗi EN [\(nsErr.code)] \(err.localizedDescription)")
@@ -2584,9 +2613,9 @@ final class SelfSpeechMonitor {
         guard running, let req = request else { lock.unlock(); return }
         let gen = generation
         if finishingSince == 0 {
-            let silent = (now - lastVoiceTime) > 1.1
+            let silent = (now - lastVoiceTime) > 1.2
             let tooLong = (now - taskStart) > 45
-            if (silent && !latestText.isEmpty) || tooLong || (silent && (now - taskStart) > 6) {
+            if (silent && !latestText.isEmpty) || tooLong || (silent && (now - taskStart) > 4.5) {
                 finishingSince = now
                 lock.unlock()
                 req.endAudio()
@@ -2612,6 +2641,9 @@ final class SelfSpeechMonitor {
         latestText = ""
         latestSegments = []
         generation &+= 1
+        if text.isEmpty {
+            nextTaskAllowedTime = max(nextTaskAllowedTime, CFAbsoluteTimeGetCurrent() + 0.5)
+        }
         lock.unlock()
         oldTask?.cancel()
         guard !text.isEmpty else { return }

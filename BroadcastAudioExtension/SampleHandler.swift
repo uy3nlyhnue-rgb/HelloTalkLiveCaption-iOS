@@ -443,9 +443,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 self.signalMicTransportOnce("com.hellotalk.livecaption.broadcast.mic.ipc.tcp")
             case .failed, .waiting:
                 self.isMicTcpReady = false
-                if self.isBroadcastAlive && self.micTcpRetryCount < 15 {
+                if self.isBroadcastAlive {
                     self.micTcpRetryCount += 1
-                    self.tcpQueue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    let delay: TimeInterval = self.micTcpRetryCount < 10 ? 1.0 : 2.5
+                    self.tcpQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
                         guard let self = self, self.isBroadcastAlive, !self.isMicTcpReady else { return }
                         self.openMicTcpConnection()
                     }
