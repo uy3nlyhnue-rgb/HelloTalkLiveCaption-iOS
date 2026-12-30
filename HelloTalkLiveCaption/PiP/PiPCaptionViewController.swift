@@ -113,6 +113,7 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var selfCheckSpoken = ""
     private(set) var selfCheckUnclear: [String] = []
     private(set) var selfCheckSuggestion = ""
+    private(set) var selfCheckTranslation = ""
     private(set) var isSelfCheckLive = false
     private var selfCheckHideWorkItem: DispatchWorkItem?
 
@@ -442,19 +443,34 @@ final class PiPCaptionContentViewController: UIViewController {
 
     /// Live self pronunciation check banner (user's own mic in the voice room).
     /// `isLive` = still speaking (partial text). Final shows unclear words in red + suggestion, auto-hides.
-    func updateSelfSpeechCheck(spoken: String, unclearWords: [String], suggestion: String?, isLive: Bool) {
+    func updateSelfSpeechCheck(
+        spoken: String,
+        unclearWords: [String],
+        suggestion: String?,
+        isLive: Bool,
+        translation: String? = nil
+    ) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.selfCheckHideWorkItem?.cancel()
             self.selfCheckSpoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
             self.selfCheckUnclear = unclearWords
             self.selfCheckSuggestion = suggestion?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let vi = translation {
+                self.selfCheckTranslation = vi.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if isLive {
+                // Keep prior partial translation only when still speaking the same utterance
+                if self.selfCheckSpoken.isEmpty { self.selfCheckTranslation = "" }
+            } else {
+                self.selfCheckTranslation = ""
+            }
             self.isSelfCheckLive = isLive
             let hideItem = DispatchWorkItem { [weak self] in
                 guard let self = self else { return }
                 self.selfCheckSpoken = ""
                 self.selfCheckUnclear = []
                 self.selfCheckSuggestion = ""
+                self.selfCheckTranslation = ""
                 self.isSelfCheckLive = false
                 self.onStateUpdated?()
             }
@@ -788,15 +804,25 @@ final class PiPCaptionContentViewController: UIViewController {
             var subAttr: NSAttributedString?
             var subH: CGFloat = 0
             var subTruncated = false
-            if !isSelfCheckLive {
-                let subText: String
-                if !selfCheckSuggestion.isEmpty {
-                    subText = "✅ Nên nói: \(selfCheckSuggestion)"
-                } else if selfCheckUnclear.isEmpty {
-                    subText = "✅ Phát âm rõ, câu ổn!"
-                } else {
-                    subText = "⚠️ Từ đỏ máy nghe chưa rõ, hãy luyện lại"
+            let subLines: [String]
+            if isSelfCheckLive {
+                subLines = selfCheckTranslation.isEmpty ? [] : ["🇻🇳 \(selfCheckTranslation)"]
+            } else {
+                var parts: [String] = []
+                if !selfCheckTranslation.isEmpty {
+                    parts.append("🇻🇳 \(selfCheckTranslation)")
                 }
+                if !selfCheckSuggestion.isEmpty {
+                    parts.append("✅ Nên nói: \(selfCheckSuggestion)")
+                } else if selfCheckUnclear.isEmpty {
+                    parts.append("✅ Phát âm rõ, câu ổn!")
+                } else {
+                    parts.append("⚠️ Từ đỏ máy nghe chưa rõ, hãy luyện lại")
+                }
+                subLines = parts
+            }
+            if !subLines.isEmpty {
+                let subText = subLines.joined(separator: "\n")
                 let sAttr = NSAttributedString(
                     string: Self.normalizeWrappableText(subText),
                     attributes: [
@@ -805,7 +831,7 @@ final class PiPCaptionContentViewController: UIViewController {
                         .paragraphStyle: bannerStyle
                     ]
                 )
-                let maxSubH: CGFloat = logicalHeight <= 130 ? 28 : 46
+                let maxSubH: CGFloat = logicalHeight <= 130 ? 34 : 56
                 let natSubH = ceil(sAttr.boundingRect(with: CGSize(width: innerW, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil).height) + 1
                 subH = min(maxSubH, natSubH)
                 subTruncated = natSubH > maxSubH

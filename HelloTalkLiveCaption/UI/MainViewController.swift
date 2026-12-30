@@ -326,6 +326,10 @@ final class MainViewController: UIViewController {
     private var pendingTurnBreak = false
 
     private var currentActiveEn = ""
+    private var activeSelfSpeechTurnId: UUID?
+    private var lastSelfPartialText = ""
+    private var lastSelfPartialVi = ""
+    private var lastSelfPartialTranslateTime: CFAbsoluteTime = 0
     private var currentActiveVi = ""
     private var lastCommittedEn: String?
     private var lastCommittedVi: String?
@@ -1417,8 +1421,8 @@ final class MainViewController: UIViewController {
         SpeechManager.shared.onRecognitionConfidence = { conf in
             PiPManager.shared.contentVC.setRecognitionConfidence(conf)
         }
-        SelfSpeechMonitor.shared.onPartial = { spoken in
-            PiPManager.shared.contentVC.updateSelfSpeechCheck(spoken: spoken, unclearWords: [], suggestion: nil, isLive: true)
+        SelfSpeechMonitor.shared.onPartial = { [weak self] spoken in
+            self?.handleSelfSpeechPartial(spoken: spoken)
         }
         SelfSpeechMonitor.shared.onFinal = { [weak self] spoken, segments in
             self?.handleSelfSpeechFinal(spoken: spoken, segments: segments)
@@ -2594,19 +2598,135 @@ final class MainViewController: UIViewController {
         }
     }
 
-    /// User's own sentence spoken in the voice room (ReplayKit Micro ON): flag unclear words + suggest a better sentence.
+    /// Live partial English spoken by the user (ReplayKit .audioMic):
+    /// immediately shows EN + live VI translation on both PiP and Transcript.
+    private func handleSelfSpeechPartial(spoken: String) {
+        let clean = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if clean != lastSelfPartialText {
+            lastSelfPartialText = clean
+        }
+        let turnId: UUID
+        if let existing = activeSelfSpeechTurnId {
+            turnId = existing
+            updateTranscriptTurnSourceAndTranslation(
+                turnId: existing,
+                sourceText: clean,
+                vietnamese: lastSelfPartialVi.isEmpty ? "⏳ Đang dịch..." : "🇻🇳 \(lastSelfPartialVi)",
+                sourceBadge: "🇺🇸 EN",
+                copyableEnglish: clean
+            )
+        } else {
+            turnId = appendTranscriptTurn(
+                english: clean,
+                vietnamese: "⏳ Đang dịch...",
+                accentColor: HTTheme.greenLive,
+                speakerTag: "🗣️ Bạn"
+            )
+            activeSelfSpeechTurnId = turnId
+        }
+        PiPManager.shared.contentVC.updateSelfSpeechCheck(
+            spoken: clean,
+            unclearWords: [],
+            suggestion: nil,
+            isLive: true,
+            translation: lastSelfPartialVi
+        )
+
+        let now = CFAbsoluteTimeGetCurrent()
+        guard (now - lastSelfPartialTranslateTime) >= 0.35 else { return }
+        lastSelfPartialTranslateTime = now
+        let requestedText = clean
+        TranslationManager.shared.translateEnglishToVietnamese(requestedText) { [weak self] vi in
+            guard let self = self,
+                  self.activeSelfSpeechTurnId == turnId,
+                  let vi = vi?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !vi.isEmpty else { return }
+            self.lastSelfPartialVi = vi
+            PiPManager.shared.contentVC.updateSelfSpeechCheck(
+                spoken: self.lastSelfPartialText,
+                unclearWords: [],
+                suggestion: nil,
+                isLive: true,
+                translation: vi
+            )
+            self.updateTranscriptTurnSourceAndTranslation(
+                turnId: turnId,
+                sourceText: self.lastSelfPartialText,
+                vietnamese: "🇻🇳 \(vi)",
+                sourceBadge: "🇺🇸 EN",
+                copyableEnglish: self.lastSelfPartialText
+            )
+        }
+    }
+
+    /// User's own sentence spoken in the voice room (ReplayKit Micro ON):
+    /// translates immediately to Vietnamese + flags unclear words + suggests a better sentence.
     private func handleSelfSpeechFinal(spoken: String, segments: [PronunciationEvaluator.SpokenWordSegment]) {
         let unclear = SelfSpeechMonitor.unclearWords(in: segments)
-        PiPManager.shared.contentVC.updateSelfSpeechCheck(spoken: spoken, unclearWords: unclear, suggestion: nil, isLive: false)
         let note = unclear.isEmpty
             ? "✅ Phát âm rõ"
             : "⚠️ Máy nghe chưa rõ: " + unclear.joined(separator: ", ")
-        let turnId = appendTranscriptTurn(
-            english: spoken,
-            vietnamese: note,
-            accentColor: HTTheme.greenLive,
-            speakerTag: "🗣️ Bạn"
+        let cachedVi = lastSelfPartialVi
+        let turnId: UUID
+        if let existing = activeSelfSpeechTurnId {
+            turnId = existing
+            let initialLines = cachedVi.isEmpty ? [note] : ["🇻🇳 \(cachedVi)", note]
+            updateTranscriptTurnSourceAndTranslation(
+                turnId: existing,
+                sourceText: spoken,
+                vietnamese: initialLines.joined(separator: "\n"),
+                sourceBadge: "🇺🇸 EN",
+                copyableEnglish: spoken
+            )
+        } else {
+            let initialLines = cachedVi.isEmpty ? [note] : ["🇻🇳 \(cachedVi)", note]
+            turnId = appendTranscriptTurn(
+                english: spoken,
+                vietnamese: initialLines.joined(separator: "\n"),
+                accentColor: HTTheme.greenLive,
+                speakerTag: "🗣️ Bạn"
+            )
+        }
+        activeSelfSpeechTurnId = nil
+        lastSelfPartialText = ""
+        lastSelfPartialVi = ""
+        lastSelfPartialTranslateTime = 0
+
+        PiPManager.shared.contentVC.updateSelfSpeechCheck(
+            spoken: spoken,
+            unclearWords: unclear,
+            suggestion: nil,
+            isLive: false,
+            translation: cachedVi
         )
+
+        var latestSuggestion: String?
+        var latestVi = cachedVi
+
+        TranslationManager.shared.translateEnglishToVietnamese(spoken) { [weak self] vi in
+            guard let self = self,
+                  let vi = vi?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !vi.isEmpty else { return }
+            if latestVi.isEmpty { latestVi = vi }
+            PiPManager.shared.contentVC.updateSelfSpeechCheck(
+                spoken: spoken,
+                unclearWords: unclear,
+                suggestion: latestSuggestion,
+                isLive: false,
+                translation: latestVi
+            )
+            var lines = ["🇻🇳 \(latestVi)", note]
+            if let s = latestSuggestion, !s.isEmpty { lines.append("✅ Nên nói: \(s)") }
+            self.updateTranscriptTurnSourceAndTranslation(
+                turnId: turnId,
+                sourceText: spoken,
+                vietnamese: lines.joined(separator: "\n"),
+                sourceBadge: "🇺🇸 EN",
+                copyableEnglish: latestSuggestion ?? spoken
+            )
+        }
+
         guard AutoLanguageDetector.wordCount(of: spoken) >= 2 else { return }
         TranslationManager.shared.correctConversationalEnglish(spoken) { [weak self] result in
             guard let self = self, let res = result else { return }
@@ -2614,17 +2734,26 @@ final class MainViewController: UIViewController {
             let changed = res.hasChanges && !fixed.isEmpty &&
                 fixed.lowercased().trimmingCharacters(in: .punctuationCharacters) !=
                 spoken.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            latestSuggestion = changed ? fixed : nil
+            if !res.vietnameseMeaning.isEmpty {
+                latestVi = res.vietnameseMeaning
+            }
             PiPManager.shared.contentVC.updateSelfSpeechCheck(
-                spoken: spoken, unclearWords: unclear, suggestion: changed ? fixed : nil, isLive: false
+                spoken: spoken,
+                unclearWords: unclear,
+                suggestion: latestSuggestion,
+                isLive: false,
+                translation: latestVi
             )
-            var lines = [note]
+            var lines: [String] = []
+            if !latestVi.isEmpty { lines.append("🇻🇳 \(latestVi)") }
+            lines.append(note)
             if changed { lines.append("✅ Nên nói: \(fixed)") }
-            if !res.vietnameseMeaning.isEmpty { lines.append("🇻🇳 \(res.vietnameseMeaning)") }
             self.updateTranscriptTurnSourceAndTranslation(
                 turnId: turnId,
                 sourceText: spoken,
                 vietnamese: lines.joined(separator: "\n"),
-                sourceBadge: SpeechManager.shared.currentAutoBadge,
+                sourceBadge: "🇺🇸 EN",
                 copyableEnglish: changed ? fixed : spoken
             )
         }
@@ -2633,6 +2762,10 @@ final class MainViewController: UIViewController {
     @objc private func onToggleLiveTapped() {
         if isRunning {
             SelfSpeechMonitor.shared.stop()
+            activeSelfSpeechTurnId = nil
+            lastSelfPartialText = ""
+            lastSelfPartialVi = ""
+            lastSelfPartialTranslateTime = 0
             SpeechManager.shared.stopListening()
             PiPManager.shared.stopPiP()
             segmenter.reset()
