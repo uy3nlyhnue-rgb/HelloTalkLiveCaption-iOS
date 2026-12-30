@@ -497,8 +497,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 }
 
-/// Converts any ReplayKit PCM CMSampleBuffer to 16kHz mono Int16 (used for the .audioMic channel).
+/// Converts any ReplayKit PCM CMSampleBuffer to 16kHz mono little-endian Int16
+/// (used for the .audioMic channel). Handles both Big-Endian and Little-Endian
+/// ReplayKit buffers explicitly so iOS .audioMic never turns into static/noise.
 final class Int16Mono16kConverter {
+    private let targetRate: Double = 16000.0
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     private var cachedSourceFormat: AVAudioFormat?
     private var cachedConverter: AVAudioConverter?
@@ -510,6 +513,126 @@ final class Int16Mono16kConverter {
 
     func convert(_ sampleBuffer: CMSampleBuffer) -> [Int16]? {
         guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer) else { return nil }
+        if let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) {
+            let asbd = asbdPtr.pointee
+            if asbd.mFormatID == kAudioFormatLinearPCM,
+               asbd.mSampleRate > 0,
+               asbd.mChannelsPerFrame > 0,
+               let direct = decodeLinearPCM(sampleBuffer: sampleBuffer, asbd: asbd) {
+                return direct
+            }
+        }
+        return convertWithAVAudioConverter(sampleBuffer: sampleBuffer, formatDesc: formatDesc)
+    }
+
+    private func decodeLinearPCM(sampleBuffer: CMSampleBuffer, asbd: AudioStreamBasicDescription) -> [Int16]? {
+        let frameCount = CMSampleBufferGetNumSamples(sampleBuffer)
+        guard frameCount > 0,
+              let blockBuf = CMSampleBufferGetDataBuffer(sampleBuffer) else { return nil }
+        let totalBytes = CMBlockBufferGetDataLength(blockBuf)
+        guard totalBytes > 0 else { return nil }
+
+        var raw = Data(count: totalBytes)
+        let copyStatus = raw.withUnsafeMutableBytes { ptr -> OSStatus in
+            guard let base = ptr.baseAddress else { return -1 }
+            return CMBlockBufferCopyDataBytes(blockBuf, atOffset: 0, dataLength: totalBytes, destination: base)
+        }
+        guard copyStatus == kCMBlockBufferNoErr else { return nil }
+
+        let channels = Int(asbd.mChannelsPerFrame)
+        let bits = Int(asbd.mBitsPerChannel)
+        let flags = asbd.mFormatFlags
+        let isFloat = (flags & kAudioFormatFlagIsFloat) != 0
+        let isSigned = (flags & kAudioFormatFlagIsSignedInteger) != 0
+        let isBigEndian = (flags & kAudioFormatFlagIsBigEndian) != 0
+        let isNonInterleaved = (flags & kAudioFormatFlagIsNonInterleaved) != 0
+
+        var mono = [Float](repeating: 0, count: frameCount)
+        let ok = raw.withUnsafeBytes { bytes -> Bool in
+            guard let base = bytes.baseAddress else { return false }
+            if !isFloat && isSigned && bits == 16 {
+                let totalSamples = totalBytes / 2
+                guard totalSamples >= frameCount * channels else { return false }
+                let readSample: (Int) -> Float = { idx in
+                    let rawU16 = base.loadUnaligned(fromByteOffset: idx * 2, as: UInt16.self)
+                    let hostU16 = isBigEndian ? UInt16(bigEndian: rawU16) : UInt16(littleEndian: rawU16)
+                    let s = Int16(bitPattern: hostU16)
+                    return Float(s) / 32768.0
+                }
+                for f in 0..<frameCount {
+                    var sum: Float = 0
+                    for c in 0..<channels {
+                        let idx = isNonInterleaved ? (c * frameCount + f) : (f * channels + c)
+                        sum += readSample(idx)
+                    }
+                    mono[f] = sum / Float(channels)
+                }
+                return true
+            } else if isFloat && bits == 32 {
+                let totalSamples = totalBytes / 4
+                guard totalSamples >= frameCount * channels else { return false }
+                let readSample: (Int) -> Float = { idx in
+                    let rawU32 = base.loadUnaligned(fromByteOffset: idx * 4, as: UInt32.self)
+                    let hostU32 = isBigEndian ? UInt32(bigEndian: rawU32) : UInt32(littleEndian: rawU32)
+                    return Float(bitPattern: hostU32)
+                }
+                for f in 0..<frameCount {
+                    var sum: Float = 0
+                    for c in 0..<channels {
+                        let idx = isNonInterleaved ? (c * frameCount + f) : (f * channels + c)
+                        sum += readSample(idx)
+                    }
+                    mono[f] = sum / Float(channels)
+                }
+                return true
+            } else if !isFloat && isSigned && bits == 32 {
+                let totalSamples = totalBytes / 4
+                guard totalSamples >= frameCount * channels else { return false }
+                let readSample: (Int) -> Float = { idx in
+                    let rawU32 = base.loadUnaligned(fromByteOffset: idx * 4, as: UInt32.self)
+                    let hostU32 = isBigEndian ? UInt32(bigEndian: rawU32) : UInt32(littleEndian: rawU32)
+                    let s = Int32(bitPattern: hostU32)
+                    return Float(s) / 2147483648.0
+                }
+                for f in 0..<frameCount {
+                    var sum: Float = 0
+                    for c in 0..<channels {
+                        let idx = isNonInterleaved ? (c * frameCount + f) : (f * channels + c)
+                        sum += readSample(idx)
+                    }
+                    mono[f] = sum / Float(channels)
+                }
+                return true
+            }
+            return false
+        }
+        guard ok else { return nil }
+
+        let srcRate = asbd.mSampleRate
+        if abs(srcRate - targetRate) < 1.0 {
+            return mono.map { Self.floatToInt16($0) }
+        }
+        let ratio = srcRate / targetRate
+        let outCount = max(1, Int(Double(frameCount) / ratio))
+        var out = [Int16](repeating: 0, count: outCount)
+        let lastIdx = frameCount - 1
+        for i in 0..<outCount {
+            let pos = Double(i) * ratio
+            let idx0 = min(lastIdx, Int(pos))
+            let idx1 = min(lastIdx, idx0 + 1)
+            let frac = Float(pos - Double(idx0))
+            let v = mono[idx0] * (1.0 - frac) + mono[idx1] * frac
+            out[i] = Self.floatToInt16(v)
+        }
+        return out
+    }
+
+    private static func floatToInt16(_ v: Float) -> Int16 {
+        let clamped = max(-1.0, min(0.99996948, v))
+        return Int16(clamped * 32767.0)
+    }
+
+    private func convertWithAVAudioConverter(sampleBuffer: CMSampleBuffer, formatDesc: CMFormatDescription) -> [Int16]? {
         let srcFormat = AVAudioFormat(cmAudioFormatDescription: formatDesc)
         guard srcFormat.sampleRate > 0, srcFormat.channelCount > 0 else { return nil }
         let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
@@ -521,19 +644,12 @@ final class Int16Mono16kConverter {
         )
         guard status == noErr else { return nil }
 
-        if srcFormat.sampleRate == 16000,
-           srcFormat.commonFormat == .pcmFormatInt16,
-           srcFormat.channelCount == 1,
-           let ptr = srcBuffer.int16ChannelData?[0] {
-            return Array(UnsafeBufferPointer(start: ptr, count: Int(srcBuffer.frameLength)))
-        }
-
         if cachedSourceFormat != srcFormat || cachedConverter == nil {
             cachedSourceFormat = srcFormat
             cachedConverter = AVAudioConverter(from: srcFormat, to: targetFormat)
         }
         guard let converter = cachedConverter else { return nil }
-        let ratio = 16000.0 / max(8000.0, srcFormat.sampleRate)
+        let ratio = targetRate / max(8000.0, srcFormat.sampleRate)
         let outCap = AVAudioFrameCount(Double(frameCount) * ratio + 32)
         guard let dst = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCap) else { return nil }
         var consumed = false

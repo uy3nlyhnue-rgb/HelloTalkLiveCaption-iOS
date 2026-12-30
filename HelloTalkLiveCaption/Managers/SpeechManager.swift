@@ -2249,6 +2249,7 @@ final class SelfSpeechMonitor {
     private var packetCount = 0
     private var lastStatusPushTime: CFAbsoluteTime = 0
     private var maxRmsInWindow: Float = 0
+    private var lastDiagTag = "WAIT"
     private var activeTransport = ""
 
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -2277,6 +2278,7 @@ final class SelfSpeechMonitor {
         activeTransport = ""
         lastStatusPushTime = 0
         maxRmsInWindow = 0
+        lastDiagTag = "WAIT"
         lock.unlock()
 
         if let bridge = AudioRingBridge.openIfAvailable(resetHeader: false, named: AudioRingBridge.micFileName) {
@@ -2478,7 +2480,8 @@ final class SelfSpeechMonitor {
             lastStatusPushTime = now
             let shownRms = maxRmsInWindow
             maxRmsInWindow = 0
-            statusToReport = String(format: "✓ Mic RK: %@ (%d gói, RMS %.3f)", transport, packetCount, shownRms)
+            let taskState = (request != nil) ? "REC" : "IDLE"
+            statusToReport = String(format: "✓ Mic RK: %@ (%d, RMS %.3f, %@/%@)", transport, packetCount, shownRms, taskState, lastDiagTag)
         }
         if rawRms > Self.voiceRmsThreshold {
             lastVoiceTime = now
@@ -2543,6 +2546,7 @@ final class SelfSpeechMonitor {
                 self.lock.lock()
                 self.latestText = text
                 self.latestSegments = segs
+                self.lastDiagTag = text.isEmpty ? "EMPTY" : "TX"
                 self.lock.unlock()
                 if res.isFinal {
                     self.deliver(gen: gen)
@@ -2558,8 +2562,11 @@ final class SelfSpeechMonitor {
                     nsErr.code == 301 ||
                     msgLower.contains("no speech") ||
                     msgLower.contains("cancel")
+                self.lock.lock()
+                self.lastDiagTag = "E\(nsErr.code)"
+                self.lock.unlock()
                 if self.latestText.isEmpty && !isBenignNoSpeech {
-                    self.reportExternalStatus("⚠ Mic RK: lỗi EN (\(err.localizedDescription))")
+                    self.reportExternalStatus("⚠ Mic RK: lỗi EN [\(nsErr.code)] \(err.localizedDescription)")
                 }
                 self.deliver(gen: gen)
             }
