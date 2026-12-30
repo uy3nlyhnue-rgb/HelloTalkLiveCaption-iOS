@@ -526,6 +526,16 @@ final class MainViewController: UIViewController {
         return l
     }()
 
+    private let selfMicStatusLabel: UILabel = {
+        let l = UILabel()
+        l.text = ""
+        l.textColor = HTTheme.textMuted
+        l.font = UIFont.systemFont(ofSize: 10.5, weight: .medium)
+        l.numberOfLines = 1
+        l.isHidden = true
+        return l
+    }()
+
     private let signalProgress: UIProgressView = {
         let p = UIProgressView(progressViewStyle: .default)
         p.progressTintColor = HTTheme.greenLive
@@ -986,6 +996,7 @@ final class MainViewController: UIViewController {
         let items: [(title: String?, view: UIView)] = [
             ("Nguồn âm thanh", audioModeSegment),
             (nil, signalMeterRow),
+            (nil, selfMicStatusLabel),
             (nil, broadcastRow),
             ("Kiểu hiển thị", displayModeSegment),
             ("Công cụ nhanh", controlStrip),
@@ -1426,6 +1437,18 @@ final class MainViewController: UIViewController {
         }
         SelfSpeechMonitor.shared.onFinal = { [weak self] spoken, segments in
             self?.handleSelfSpeechFinal(spoken: spoken, segments: segments)
+        }
+        SelfSpeechMonitor.shared.onStatusChanged = { [weak self] status in
+            guard let self = self else { return }
+            self.selfMicStatusLabel.text = status
+            self.selfMicStatusLabel.isHidden = status.isEmpty
+            if status.hasPrefix("⚠") {
+                self.selfMicStatusLabel.textColor = HTTheme.coral
+            } else if status.hasPrefix("✓") {
+                self.selfMicStatusLabel.textColor = HTTheme.greenLive
+            } else {
+                self.selfMicStatusLabel.textColor = HTTheme.textMuted
+            }
         }
         transcriptScroll.delegate = self
         scrollToLatestButton.addTarget(self, action: #selector(onScrollToLatestTapped), for: .touchUpInside)
@@ -2803,6 +2826,9 @@ final class MainViewController: UIViewController {
             }
             do {
                 try SpeechManager.shared.startListening()
+            if SpeechManager.shared.inputMode == .broadcastInternal && SpeechManager.shared.isBroadcastRunning {
+                SelfSpeechMonitor.shared.start()
+            }
                 self.isRunning = true
                 PiPManager.shared.setPlayingState(true, updateBannerPaused: false)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {

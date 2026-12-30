@@ -2143,7 +2143,12 @@ final class SpeechManager: NSObject {
             "com.hellotalk.livecaption.broadcast.audioapp.seen",
             "com.hellotalk.livecaption.broadcast.formaterr",
             "com.hellotalk.livecaption.broadcast.audio.active",
-            "com.hellotalk.livecaption.broadcast.audio.silent"
+            "com.hellotalk.livecaption.broadcast.audio.silent",
+            "com.hellotalk.livecaption.broadcast.mic.seen",
+            "com.hellotalk.livecaption.broadcast.mic.ipc.appgroup",
+            "com.hellotalk.livecaption.broadcast.mic.ipc.tcp",
+            "com.hellotalk.livecaption.broadcast.mic.udp.ok",
+            "com.hellotalk.livecaption.broadcast.mic.udp.eperm"
         ]
         for notifName in diagEventNames {
             CFNotificationCenterAddObserver(
@@ -2152,6 +2157,24 @@ final class SpeechManager: NSObject {
                 { _, obs, name, _, _ in
                     guard let obs = obs, let cfName = name?.rawValue as String? else { return }
                     let mgr = Unmanaged<SpeechManager>.fromOpaque(obs).takeUnretainedValue()
+                    if cfName.contains(".broadcast.mic.") {
+                        let micMsg: String
+                        if cfName.hasSuffix("mic.udp.eperm") {
+                            micMsg = "⚠ Mic RK: bị chặn Mạng cục bộ (EPERM)"
+                        } else if cfName.hasSuffix("mic.ipc.appgroup") {
+                            micMsg = "Mic RK: đã nối AppGroup — chờ tín hiệu mic..."
+                        } else if cfName.hasSuffix("mic.ipc.tcp") {
+                            micMsg = "Mic RK: đã nối TCP — chờ tín hiệu mic..."
+                        } else if cfName.hasSuffix("mic.udp.ok") {
+                            micMsg = "Mic RK: đang nhận qua UDP"
+                        } else {
+                            micMsg = "✓ Mic RK: iOS đã gửi luồng .audioMic"
+                        }
+                        DispatchQueue.main.async {
+                            SelfSpeechMonitor.shared.reportExternalStatus(micMsg)
+                        }
+                        return
+                    }
                     let mapped: String
                     if cfName.hasSuffix("udp.eperm") {
                         mapped = "⚠ Bị chặn Mạng cục bộ (EPERM) trên Sideloadly! Thử bật Mạng cục bộ trong Cài đặt hoặc cài qua AltStore/SideStore."
@@ -2193,13 +2216,16 @@ final class SpeechManager: NSObject {
 final class SelfSpeechMonitor {
     static let shared = SelfSpeechMonitor()
     static let udpPort: UInt16 = 49212
+    static let tcpPort: UInt16 = 49213
     static let enabledKey = "self_pronunciation_check_enabled"
 
     /// Words with confidence below this (and > 0) are flagged as unclear.
     static let unclearThreshold: Double = 0.5
+    static let voiceRmsThreshold: Float = 0.005
 
     var onPartial: ((String) -> Void)?
     var onFinal: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
+    var onStatusChanged: ((String) -> Void)?
 
     static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
@@ -2208,11 +2234,18 @@ final class SelfSpeechMonitor {
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private let lock = NSLock()
+    private let tcpQueue = DispatchQueue(label: "ht.selfmic.tcp")
     private var running = false
     private var ring: AudioRingBridge?
     private var udpFd: Int32 = -1
+    private var tcpListener: NWListener?
+    private var tcpConnections: [NWConnection] = []
+    private var tcpLeftoverByte: UInt8?
     private var thread: Thread?
     private var timer: DispatchSourceTimer?
+    private var packetCount = 0
+    private var lastStatusPushTime: CFAbsoluteTime = 0
+    private var activeTransport = ""
 
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -2226,16 +2259,27 @@ final class SelfSpeechMonitor {
 
     private init() {}
 
+    func reportExternalStatus(_ text: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.onStatusChanged?(text)
+        }
+    }
+
     func start() {
         lock.lock()
         guard !running, Self.isEnabled else { lock.unlock(); return }
         running = true
+        packetCount = 0
+        activeTransport = ""
+        lastStatusPushTime = 0
         lock.unlock()
 
         if let bridge = AudioRingBridge.openIfAvailable(resetHeader: false, named: AudioRingBridge.micFileName) {
             ring = bridge
         }
+        startTcpListener()
         openUdp()
+        reportExternalStatus("Mic RK: đang chờ tín hiệu (bật Micro trong ReplayKit)...")
         let t = Thread { [weak self] in self?.readLoop() }
         t.name = "HT-SelfMic"
         t.qualityOfService = .userInitiated
@@ -2259,6 +2303,9 @@ final class SelfSpeechMonitor {
         request = nil
         generation &+= 1
         preRoll.removeAll()
+        let conns = tcpConnections
+        tcpConnections.removeAll()
+        tcpLeftoverByte = nil
         lock.unlock()
         oldReq?.endAudio()
         oldTask?.cancel()
@@ -2268,9 +2315,72 @@ final class SelfSpeechMonitor {
         thread = nil
         ring?.close()
         ring = nil
+        tcpListener?.cancel()
+        tcpListener = nil
+        conns.forEach { $0.cancel() }
         if udpFd >= 0 {
             Darwin.close(udpFd)
             udpFd = -1
+        }
+        reportExternalStatus("")
+    }
+
+    private func startTcpListener() {
+        tcpListener?.cancel()
+        tcpListener = nil
+        tcpLeftoverByte = nil
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        guard let port = NWEndpoint.Port(rawValue: Self.tcpPort),
+              let listener = try? NWListener(using: params, on: port) else { return }
+        listener.newConnectionHandler = { [weak self] conn in
+            guard let self = self else { return }
+            self.lock.lock()
+            self.tcpConnections.append(conn)
+            self.lock.unlock()
+            conn.start(queue: self.tcpQueue)
+            self.receiveTcpChunk(from: conn)
+        }
+        listener.start(queue: tcpQueue)
+        tcpListener = listener
+    }
+
+    private func receiveTcpChunk(from conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 2, maximumLength: 8192) { [weak self] data, _, isComplete, error in
+            guard let self = self else { return }
+            self.lock.lock()
+            let alive = self.running
+            self.lock.unlock()
+            if let data = data, !data.isEmpty, alive {
+                var combined = Data()
+                self.lock.lock()
+                if let leftover = self.tcpLeftoverByte {
+                    combined.append(leftover)
+                    self.tcpLeftoverByte = nil
+                }
+                combined.append(data)
+                if combined.count % 2 != 0 {
+                    self.tcpLeftoverByte = combined.removeLast()
+                }
+                self.lock.unlock()
+                let sampleCount = combined.count / 2
+                if sampleCount > 0 {
+                    combined.withUnsafeBytes { ptr in
+                        let s = ptr.bindMemory(to: Int16.self)
+                        if let b = s.baseAddress {
+                            self.feed(b, count: sampleCount, transport: "TCP")
+                        }
+                    }
+                }
+            }
+            if alive && !isComplete && error == nil {
+                self.receiveTcpChunk(from: conn)
+            } else {
+                conn.cancel()
+                self.lock.lock()
+                self.tcpConnections.removeAll { $0 === conn }
+                self.lock.unlock()
+            }
         }
     }
 
@@ -2310,7 +2420,7 @@ final class SelfSpeechMonitor {
                 let n = bridge.readAvailableSamples(into: &samples)
                 if n > 0 {
                     got = true
-                    samples.withUnsafeBufferPointer { if let b = $0.baseAddress { feed(b, count: n) } }
+                    samples.withUnsafeBufferPointer { if let b = $0.baseAddress { feed(b, count: n, transport: "AppGroup") } }
                 }
             }
             if udpFd >= 0 {
@@ -2319,7 +2429,7 @@ final class SelfSpeechMonitor {
                     got = true
                     raw.withUnsafeBytes { ptr in
                         let s = ptr.bindMemory(to: Int16.self)
-                        if let b = s.baseAddress { feed(b, count: n / 2) }
+                        if let b = s.baseAddress { feed(b, count: n / 2, transport: "UDP") }
                     }
                 }
             }
@@ -2329,7 +2439,7 @@ final class SelfSpeechMonitor {
         }
     }
 
-    private func feed(_ src: UnsafePointer<Int16>, count: Int) {
+    private func feed(_ src: UnsafePointer<Int16>, count: Int, transport: String) {
         guard count > 0,
               let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
               let dst = buf.floatChannelData?[0] else { return }
@@ -2343,13 +2453,22 @@ final class SelfSpeechMonitor {
         let rms = sqrt(sumSq / Float(count))
         let now = CFAbsoluteTimeGetCurrent()
 
+        var statusToReport: String?
         lock.lock()
-        if rms > 0.012 {
+        packetCount += 1
+        activeTransport = transport
+        if packetCount == 1 || (now - lastStatusPushTime) >= 1.0 {
+            lastStatusPushTime = now
+            statusToReport = String(format: "✓ Mic RK: đang nhận %@ (%d gói, RMS %.3f)", transport, packetCount, rms)
+        }
+        if rms > Self.voiceRmsThreshold {
             lastVoiceTime = now
             if request == nil && finishingSince == 0 {
                 lock.unlock()
+                if let msg = statusToReport { reportExternalStatus(msg) }
                 beginTask()
                 lock.lock()
+                statusToReport = nil
             }
         }
         if let req = request, finishingSince == 0 {
@@ -2359,16 +2478,18 @@ final class SelfSpeechMonitor {
             if preRoll.count > 12 { preRoll.removeFirst(preRoll.count - 12) }
         }
         lock.unlock()
+        if let msg = statusToReport { reportExternalStatus(msg) }
     }
 
     private func beginTask() {
-        guard let recognizer = recognizer, recognizer.isAvailable else { return }
+        guard let recognizer = recognizer, recognizer.isAvailable else {
+            reportExternalStatus("⚠ Mic RK: nhận dạng EN chưa sẵn sàng")
+            return
+        }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
         req.taskHint = .dictation
-        if recognizer.supportsOnDeviceRecognition {
-            req.requiresOnDeviceRecognition = true
-        }
+        req.requiresOnDeviceRecognition = false
 
         lock.lock()
         generation &+= 1
@@ -2409,7 +2530,10 @@ final class SelfSpeechMonitor {
                 } else if !text.isEmpty {
                     DispatchQueue.main.async { self.onPartial?(text) }
                 }
-            } else if error != nil {
+            } else if let err = error {
+                if self.latestText.isEmpty {
+                    self.reportExternalStatus("⚠ Mic RK: lỗi EN (\(err.localizedDescription))")
+                }
                 self.deliver(gen: gen)
             }
         }

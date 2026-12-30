@@ -46,13 +46,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var lastEpermNotifyTime: CFAbsoluteTime = 0
     private var lastSilentNotifyTime: CFAbsoluteTime = 0
 
-    // User's own microphone (.audioMic) -> separate channel for live self pronunciation check.
+    // User's own microphone (.audioMic) -> separate channel for live self pronunciation check & EN->VI translation.
     // Read-only: we only consume buffers ReplayKit already delivers when the user turns Micro ON,
-    // never open/configure the mic ourselves, so HelloTalk VoIP keeps full control.
+    // never open/configure the mic ourselves, so HelloTalk/Yeetalk VoIP keeps full control.
     private let micUdpPort: UInt16 = 49212
+    private let micTcpPort: UInt16 = 49213
     private var micSockFd: Int32 = -1
     private var micDestAddr = sockaddr_in()
     private var micRing: AudioRingBridge?
+    private var micTcpConnection: NWConnection?
+    private var isMicTcpReady = false
+    private var micTcpRetryCount = 0
+    private var lastMicEpermNotifyTime: CFAbsoluteTime = 0
+    private var signalledMicTransport: String?
     private let micConverter = Int16Mono16kConverter()
     private var didSignalMicSeen = false
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
@@ -70,9 +76,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
         isBroadcastAlive = true
         tcpRetryCount = 0
         didSignalMicSeen = false
+        micTcpRetryCount = 0
+        signalledMicTransport = nil
         micConverter.reset()
         micRing = AudioRingBridge.openIfAvailable(resetHeader: true, named: AudioRingBridge.micFileName)
-        if micRing == nil { openMicUdpSocket() }
+        if micRing == nil {
+            openMicTcpConnection()
+            openMicUdpSocket()
+        } else {
+            signalMicTransportOnce("com.hellotalk.livecaption.broadcast.mic.ipc.appgroup")
+        }
 
         ringBridge = AudioRingBridge.openIfAvailable(resetHeader: true)
         if ringBridge != nil {
@@ -96,6 +109,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         ringBridge = nil
         micRing?.close()
         micRing = nil
+        closeMicTcpConnection()
         if micSockFd >= 0 {
             Darwin.close(micSockFd)
             micSockFd = -1
@@ -354,10 +368,26 @@ final class SampleHandler: RPBroadcastSampleHandler {
             postDarwinNotification("com.hellotalk.livecaption.broadcast.mic.seen")
         }
         if let ring = micRing {
-            _ = samples.withUnsafeBufferPointer { ptr -> Bool in
+            let wrote = samples.withUnsafeBufferPointer { ptr -> Bool in
                 guard let base = ptr.baseAddress else { return false }
                 return ring.writeSamples(base, count: ptr.count)
             }
+            if wrote {
+                signalMicTransportOnce("com.hellotalk.livecaption.broadcast.mic.ipc.appgroup")
+                return
+            }
+        }
+        if isMicTcpReady, let tcp = micTcpConnection {
+            let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+            tcp.send(content: data, completion: .contentProcessed { [weak self] error in
+                if error != nil {
+                    self?.tcpQueue.async {
+                        self?.isMicTcpReady = false
+                        self?.openMicTcpConnection()
+                    }
+                }
+            })
+            signalMicTransportOnce("com.hellotalk.livecaption.broadcast.mic.ipc.tcp")
             return
         }
         guard micSockFd >= 0 else { return }
@@ -368,11 +398,69 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 guard let base = bufPtr.baseAddress else { return }
                 withUnsafePointer(to: &micDestAddr) { addrPtr in
                     addrPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
-                        _ = Darwin.sendto(micSockFd, base.advanced(by: offset), count * MemoryLayout<Int16>.size, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        let sent = Darwin.sendto(micSockFd, base.advanced(by: offset), count * MemoryLayout<Int16>.size, 0, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        if sent > 0 {
+                            self.signalMicTransportOnce("com.hellotalk.livecaption.broadcast.mic.udp.ok")
+                        } else {
+                            let err = errno
+                            let now = CFAbsoluteTimeGetCurrent()
+                            if (err == EPERM || err == EACCES) && (now - self.lastMicEpermNotifyTime) > 3.0 {
+                                self.lastMicEpermNotifyTime = now
+                                self.postDarwinNotification("com.hellotalk.livecaption.broadcast.mic.udp.eperm")
+                            }
+                        }
                     }
                 }
             }
             offset += count
+        }
+    }
+
+    private func openMicTcpConnection() {
+        closeMicTcpConnection()
+        guard isBroadcastAlive else { return }
+        let params = NWParameters.tcp
+        if let tcpOpts = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
+            tcpOpts.noDelay = true
+        }
+        let endpoint = NWEndpoint.hostPort(host: .ipv4(IPv4Address("127.0.0.1")!), port: NWEndpoint.Port(rawValue: micTcpPort)!)
+        let conn = NWConnection(to: endpoint, using: params)
+        conn.stateUpdateHandler = { [weak self] state in
+            guard let self = self else { return }
+            switch state {
+            case .ready:
+                self.isMicTcpReady = true
+                self.micTcpRetryCount = 0
+                self.signalMicTransportOnce("com.hellotalk.livecaption.broadcast.mic.ipc.tcp")
+            case .failed, .waiting:
+                self.isMicTcpReady = false
+                if self.isBroadcastAlive && self.micTcpRetryCount < 15 {
+                    self.micTcpRetryCount += 1
+                    self.tcpQueue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        guard let self = self, self.isBroadcastAlive, !self.isMicTcpReady else { return }
+                        self.openMicTcpConnection()
+                    }
+                }
+            case .cancelled:
+                self.isMicTcpReady = false
+            default:
+                break
+            }
+        }
+        conn.start(queue: tcpQueue)
+        micTcpConnection = conn
+    }
+
+    private func closeMicTcpConnection() {
+        isMicTcpReady = false
+        micTcpConnection?.cancel()
+        micTcpConnection = nil
+    }
+
+    private func signalMicTransportOnce(_ name: String) {
+        if signalledMicTransport != name {
+            signalledMicTransport = name
+            postDarwinNotification(name)
         }
     }
 

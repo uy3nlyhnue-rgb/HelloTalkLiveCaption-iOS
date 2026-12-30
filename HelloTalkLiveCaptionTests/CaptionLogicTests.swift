@@ -963,4 +963,24 @@ final class CaptionLogicTests: XCTestCase {
         let okRange = ns.range(of: "so")
         XCTAssertNil(attr.attribute(.underlineStyle, at: okRange.location, effectiveRange: nil))
     }
+
+    func testAudioRingBridgeMicRoundTripAndSelfCheckTranslation() {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ht_mic_test_\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard let writer = AudioRingBridge.openFile(at: tmp, resetHeader: true),
+              let reader = AudioRingBridge.openFile(at: tmp, resetHeader: false) else {
+            return XCTFail("Failed to open AudioRingBridge test file")
+        }
+        let samples: [Int16] = [100, -250, 500, -750, 1024]
+        let ok = samples.withUnsafeBufferPointer { ptr -> Bool in
+            guard let base = ptr.baseAddress else { return false }
+            return writer.writeSamples(base, count: ptr.count)
+        }
+        XCTAssertTrue(ok)
+        var out = [Int16](repeating: 0, count: 16)
+        let n = reader.readAvailableSamples(into: &out)
+        XCTAssertEqual(n, samples.count)
+        XCTAssertEqual(Array(out.prefix(n)), samples)
+        XCTAssertLessThanOrEqual(SelfSpeechMonitor.voiceRmsThreshold, 0.01)
+    }
 }
