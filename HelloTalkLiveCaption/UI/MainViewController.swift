@@ -502,7 +502,7 @@ final class MainViewController: UIViewController {
 
     private let broadcastPicker: RPSystemBroadcastPickerView = {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 150, height: 36))
-        picker.showsMicrophoneButton = false
+        picker.showsMicrophoneButton = true
         picker.tintColor = .white
         picker.alpha = 0.05
         picker.translatesAutoresizingMaskIntoConstraints = false

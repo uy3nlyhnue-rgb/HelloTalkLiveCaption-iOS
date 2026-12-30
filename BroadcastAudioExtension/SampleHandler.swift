@@ -61,6 +61,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var signalledMicTransport: String?
     private let micConverter = Int16Mono16kConverter()
     private var didSignalMicSeen = false
+    private var didSignalMicFormatErr = false
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         broadcastStartTime = CFAbsoluteTimeGetCurrent()
         videoFramesSeen = 0
@@ -76,6 +77,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         isBroadcastAlive = true
         tcpRetryCount = 0
         didSignalMicSeen = false
+        didSignalMicFormatErr = false
         micTcpRetryCount = 0
         signalledMicTransport = nil
         micConverter.reset()
@@ -362,10 +364,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func forwardMicBuffer(_ sampleBuffer: CMSampleBuffer) {
-        guard isBroadcastAlive, let samples = micConverter.convert(sampleBuffer), !samples.isEmpty else { return }
+        guard isBroadcastAlive else { return }
         if !didSignalMicSeen {
             didSignalMicSeen = true
             postDarwinNotification("com.hellotalk.livecaption.broadcast.mic.seen")
+        }
+        guard let samples = micConverter.convert(sampleBuffer), !samples.isEmpty else {
+            if !didSignalMicFormatErr {
+                didSignalMicFormatErr = true
+                postDarwinNotification("com.hellotalk.livecaption.broadcast.mic.formaterr")
+            }
+            return
         }
         if let ring = micRing {
             let wrote = samples.withUnsafeBufferPointer { ptr -> Bool in
@@ -512,6 +521,13 @@ final class Int16Mono16kConverter {
         )
         guard status == noErr else { return nil }
 
+        if srcFormat.sampleRate == 16000,
+           srcFormat.commonFormat == .pcmFormatInt16,
+           srcFormat.channelCount == 1,
+           let ptr = srcBuffer.int16ChannelData?[0] {
+            return Array(UnsafeBufferPointer(start: ptr, count: Int(srcBuffer.frameLength)))
+        }
+
         if cachedSourceFormat != srcFormat || cachedConverter == nil {
             cachedSourceFormat = srcFormat
             cachedConverter = AVAudioConverter(from: srcFormat, to: targetFormat)
@@ -531,7 +547,11 @@ final class Int16Mono16kConverter {
             outStatus.pointee = .haveData
             return srcBuffer
         }
-        guard convError == nil, dst.frameLength > 0, let ptr = dst.int16ChannelData?[0] else { return nil }
+        if convError != nil {
+            reset()
+            return nil
+        }
+        guard dst.frameLength > 0, let ptr = dst.int16ChannelData?[0] else { return nil }
         return Array(UnsafeBufferPointer(start: ptr, count: Int(dst.frameLength)))
     }
 }

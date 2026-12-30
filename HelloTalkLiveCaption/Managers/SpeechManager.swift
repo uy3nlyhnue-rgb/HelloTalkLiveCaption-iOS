@@ -2145,6 +2145,7 @@ final class SpeechManager: NSObject {
             "com.hellotalk.livecaption.broadcast.audio.active",
             "com.hellotalk.livecaption.broadcast.audio.silent",
             "com.hellotalk.livecaption.broadcast.mic.seen",
+            "com.hellotalk.livecaption.broadcast.mic.formaterr",
             "com.hellotalk.livecaption.broadcast.mic.ipc.appgroup",
             "com.hellotalk.livecaption.broadcast.mic.ipc.tcp",
             "com.hellotalk.livecaption.broadcast.mic.udp.ok",
@@ -2161,10 +2162,12 @@ final class SpeechManager: NSObject {
                         let micMsg: String
                         if cfName.hasSuffix("mic.udp.eperm") {
                             micMsg = "⚠ Mic RK: bị chặn Mạng cục bộ (EPERM)"
+                        } else if cfName.hasSuffix("mic.formaterr") {
+                            micMsg = "⚠ Mic RK: lỗi giải mã định dạng .audioMic"
                         } else if cfName.hasSuffix("mic.ipc.appgroup") {
-                            micMsg = "Mic RK: đã nối AppGroup — chờ tín hiệu mic..."
+                            micMsg = "Mic RK: AppGroup OK — bật nút Micro trong Start Broadcast"
                         } else if cfName.hasSuffix("mic.ipc.tcp") {
-                            micMsg = "Mic RK: đã nối TCP — chờ tín hiệu mic..."
+                            micMsg = "Mic RK: TCP OK — bật nút Micro trong Start Broadcast"
                         } else if cfName.hasSuffix("mic.udp.ok") {
                             micMsg = "Mic RK: đang nhận qua UDP"
                         } else {
