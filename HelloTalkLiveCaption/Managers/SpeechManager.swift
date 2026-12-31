@@ -462,7 +462,7 @@ final class SpeechManager: NSObject {
         mixWithOthers: Bool
     ) -> AVAudioSession.CategoryOptions {
         var opts: AVAudioSession.CategoryOptions = [.allowBluetoothA2DP]
-        if allowBluetoothHfp || hasHeadphones {
+        if allowBluetoothHfp {
             opts.insert(.allowBluetooth)
         }
         if !hasHeadphones {
@@ -582,8 +582,8 @@ final class SpeechManager: NSObject {
     /// so iOS never suspends HT LiveCaption or its UDP Broadcast listener while HelloTalk is in foreground!
     private func startSilentKeepAlive() {
         guard silentKeepAlivePlayer?.isPlaying != true else { return }
-        let sampleRate: UInt32 = 8000
-        let numSamples: UInt32 = 8000
+        let sampleRate: UInt32 = 48000
+        let numSamples: UInt32 = 48000
         let dataSize = numSamples * 2
         var wav = Data()
         wav.append("RIFF".data(using: .ascii)!)
@@ -983,7 +983,8 @@ final class SpeechManager: NSObject {
             Self.isExternalHeadphonePortType($0.portType)
         }
         if !isListening {
-            try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try? session.setPreferredSampleRate(48000)
             try? session.setActive(true, options: [])
             return
         }
@@ -1082,7 +1083,7 @@ final class SpeechManager: NSObject {
             try applyAudioSessionIfNeeded(
                 session: session,
                 category: .playAndRecord,
-                mode: .voiceChat,
+                mode: .default,
                 options: hfpOpts,
                 preferredPort: btInput,
                 forceActivate: forceActivate
@@ -1103,6 +1104,9 @@ final class SpeechManager: NSObject {
             session.categoryOptions != options
         if needsCategoryUpdate {
             try session.setCategory(category, mode: mode, options: options)
+        }
+        if !options.contains(.allowBluetooth) && session.preferredSampleRate != 48000 {
+            try? session.setPreferredSampleRate(48000)
         }
         if needsCategoryUpdate || forceActivate {
             try session.setActive(true, options: .notifyOthersOnDeactivation)

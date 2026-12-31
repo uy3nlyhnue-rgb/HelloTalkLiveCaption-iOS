@@ -931,9 +931,17 @@ final class CaptionLogicTests: XCTestCase {
             mixWithOthers: true
         )
         XCTAssertFalse(headphoneOpts.contains(.defaultToSpeaker))
-        XCTAssertTrue(headphoneOpts.contains(.allowBluetooth))
+        XCTAssertFalse(headphoneOpts.contains(.allowBluetooth))
         XCTAssertTrue(headphoneOpts.contains(.allowBluetoothA2DP))
         XCTAssertTrue(headphoneOpts.contains(.mixWithOthers))
+
+        let hfpOpts = SpeechManager.resolvedPlayAndRecordOptions(
+            hasHeadphones: true,
+            allowBluetoothHfp: true,
+            mixWithOthers: true
+        )
+        XCTAssertTrue(hfpOpts.contains(.allowBluetooth))
+        XCTAssertTrue(hfpOpts.contains(.allowBluetoothA2DP))
 
         let speakerOpts = SpeechManager.resolvedPlayAndRecordOptions(
             hasHeadphones: false,
