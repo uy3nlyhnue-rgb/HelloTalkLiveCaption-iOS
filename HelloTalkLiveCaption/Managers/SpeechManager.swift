@@ -2236,7 +2236,7 @@ final class SelfSpeechMonitor {
     var onStatusChanged: ((String) -> Void)?
 
     static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? false
     }
 
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))

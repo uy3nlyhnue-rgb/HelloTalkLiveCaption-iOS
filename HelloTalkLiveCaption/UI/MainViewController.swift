@@ -592,6 +592,7 @@ final class MainViewController: UIViewController {
 
     private lazy var btnTheme = makeChipBtn("🎨", color: HTTheme.textPrimary)
     private lazy var btnFilter = makeChipBtn("🧹 Lọc", color: HTTheme.skyCyan)
+    private lazy var btnHdAudio = makeChipBtn("🎧 HD", color: HTTheme.greenLive)
     private lazy var btnAutoSpeak = makeChipBtn("🔊 Mẫu", color: HTTheme.textMuted)
     private let pipQuickReplyRow: UIStackView = {
         let s = UIStackView()
@@ -639,6 +640,30 @@ final class MainViewController: UIViewController {
         l.textColor = HTTheme.textPrimary
         l.font = UIFont.systemFont(ofSize: 13.5, weight: .medium)
         return l
+    }()
+
+    private let hdAudioLabel: UILabel = {
+        let l = UILabel()
+        l.text = "Ưu tiên âm thanh Bluetooth HD (tắt Micro ReplayKit):"
+        l.font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
+        l.textColor = HTTheme.textPrimary
+        l.numberOfLines = 0
+        return l
+    }()
+
+    private let hdAudioSwitch: UISwitch = {
+        let sw = UISwitch()
+        sw.isOn = !SelfSpeechMonitor.isEnabled
+        sw.onTintColor = HTTheme.greenLive
+        return sw
+    }()
+
+    private let hdAudioRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 8
+        return s
     }()
 
     private let autoMuteRoomSwitch: UISwitch = {
@@ -997,6 +1022,7 @@ final class MainViewController: UIViewController {
             (nil, signalMeterRow),
             (nil, selfMicStatusLabel),
             (nil, broadcastRow),
+            (nil, hdAudioRow),
             ("Kiểu hiển thị", displayModeSegment),
             ("Công cụ nhanh", controlStrip),
             ("Cỡ chữ", fontSliderRow),
@@ -1137,6 +1163,11 @@ final class MainViewController: UIViewController {
         audioModeSegment.selectedSegmentIndex = savedMode.rawValue
         SpeechManager.shared.setInputMode(savedMode)
         broadcastRow.isHidden = (savedMode != .broadcastInternal)
+        broadcastPicker.showsMicrophoneButton = SelfSpeechMonitor.isEnabled
+        hdAudioSwitch.isOn = !SelfSpeechMonitor.isEnabled
+        if !SelfSpeechMonitor.isEnabled {
+            selfMicStatusLabel.isHidden = true
+        }
 
         PiPManager.shared.contentVC.applyFontSize(fontSizePt)
         if pipSizePreset == 3 {
@@ -1195,10 +1226,12 @@ final class MainViewController: UIViewController {
         pipQuickReplyRow.addArrangedSubview(pipQuickReplySwitch)
         autoCopyRow.addArrangedSubview(autoCopyLabel)
         autoCopyRow.addArrangedSubview(autoCopySwitch)
+        hdAudioRow.addArrangedSubview(hdAudioLabel)
+        hdAudioRow.addArrangedSubview(hdAudioSwitch)
         autoMuteRoomRow.addArrangedSubview(autoMuteRoomLabel)
         autoMuteRoomRow.addArrangedSubview(autoMuteRoomSwitch)
 
-        [btnTheme, btnFilter, btnAutoSpeak, btnPipAction, btnPause, btnCopyAll, btnClear].forEach {
+        [btnHdAudio, btnTheme, btnFilter, btnAutoSpeak, btnPipAction, btnPause, btnCopyAll, btnClear].forEach {
             controlStrip.addArrangedSubview($0)
         }
 
@@ -1384,7 +1417,9 @@ final class MainViewController: UIViewController {
 
         btnTheme.addTarget(self, action: #selector(onThemeTapped), for: .touchUpInside)
         btnFilter.addTarget(self, action: #selector(onFilterTapped), for: .touchUpInside)
+        btnHdAudio.addTarget(self, action: #selector(onHdAudioQuickToggleTapped), for: .touchUpInside)
         btnAutoSpeak.addTarget(self, action: #selector(onAutoSpeakTapped), for: .touchUpInside)
+        hdAudioSwitch.addTarget(self, action: #selector(onHdAudioSwitchChanged), for: .valueChanged)
         btnPipAction.addTarget(self, action: #selector(onPipActionToggleTapped), for: .touchUpInside)
         pipQuickReplySwitch.addTarget(self, action: #selector(onPipQuickReplySwitchChanged), for: .valueChanged)
         autoCopySwitch.addTarget(self, action: #selector(onAutoCopySwitchChanged), for: .valueChanged)
@@ -1702,6 +1737,9 @@ final class MainViewController: UIViewController {
     }
 
     private func refreshControlStripUI() {
+        let hdOn = !SelfSpeechMonitor.isEnabled
+        btnHdAudio.setTitle(hdOn ? "🎧 HD" : "🎙️ Mic tôi", for: .normal)
+        btnHdAudio.setTitleColor(hdOn ? HTTheme.greenLive : HTTheme.amber, for: .normal)
         btnFilter.setTitle(isFilterFillers ? "🧹 Lọc" : "🧹 Tắt", for: .normal)
         btnFilter.setTitleColor(isFilterFillers ? HTTheme.skyCyan : HTTheme.textMuted, for: .normal)
         btnAutoSpeak.setTitle(isAutoSpeakPtt ? "🔊 Mẫu" : "🔇 Mẫu", for: .normal)
@@ -1916,6 +1954,35 @@ final class MainViewController: UIViewController {
     @objc private func onAutoCopySwitchChanged() {
         isAutoCopyViToEn = autoCopySwitch.isOn
         UserDefaults.standard.set(isAutoCopyViToEn, forKey: "auto_copy_vi_to_en")
+    }
+
+    @objc private func onHdAudioQuickToggleTapped() {
+        applyHdAudioPriority(!SelfSpeechMonitor.isEnabled ? false : true)
+    }
+
+    @objc private func onHdAudioSwitchChanged() {
+        applyHdAudioPriority(hdAudioSwitch.isOn)
+    }
+
+    private func applyHdAudioPriority(_ hdPriority: Bool) {
+        let enableSelfMic = !hdPriority
+        UserDefaults.standard.set(enableSelfMic, forKey: SelfSpeechMonitor.enabledKey)
+        hdAudioSwitch.isOn = hdPriority
+        broadcastPicker.showsMicrophoneButton = enableSelfMic
+        if enableSelfMic {
+            if isRunning && SpeechManager.shared.inputMode == .broadcastInternal {
+                SelfSpeechMonitor.shared.start()
+            }
+            pttBannerLabel.isHidden = false
+            pttBannerLabel.text = "🎙️ Đã bật Thu giọng tôi — bật Micro trong cửa sổ Truyền phát (lưu ý iOS có thể hạ Bluetooth về HFP)."
+        } else {
+            SelfSpeechMonitor.shared.stop()
+            selfMicStatusLabel.isHidden = true
+            pttBannerLabel.isHidden = false
+            pttBannerLabel.text = "🎧 Đã bật Ưu tiên Âm thanh HD — tắt & bật lại Truyền phát (Micro OFF) để tai nghe Bluetooth trong veo tối đa."
+        }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        refreshControlStripUI()
     }
 
     @objc private func onAutoMuteRoomSwitchChanged() {
