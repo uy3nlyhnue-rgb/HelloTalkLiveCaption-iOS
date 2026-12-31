@@ -722,6 +722,34 @@ final class MainViewController: UIViewController {
         return sl
     }()
 
+    private var historyFontSizePt: CGFloat = 15
+
+    private let historyFontSliderRow: UIStackView = {
+        let s = UIStackView()
+        s.axis = .horizontal
+        s.alignment = .center
+        s.spacing = 8
+        s.translatesAutoresizingMaskIntoConstraints = false
+        return s
+    }()
+
+    private let historyFontLabel: UILabel = {
+        let l = UILabel()
+        l.text = "Dòng dưới: 15pt"
+        l.textColor = HTTheme.textMuted
+        l.font = UIFont.systemFont(ofSize: 11, weight: .medium)
+        return l
+    }()
+
+    private let historyFontSlider: UISlider = {
+        let sl = UISlider()
+        sl.minimumValue = 11
+        sl.maximumValue = 26
+        sl.value = 15
+        sl.tintColor = HTTheme.amber
+        return sl
+    }()
+
     // PiP Window Size & Opacity Row
     private let pipCustomizeRow: UIStackView = {
         let s = UIStackView()
@@ -1026,6 +1054,7 @@ final class MainViewController: UIViewController {
             ("Kiểu hiển thị", displayModeSegment),
             ("Công cụ nhanh (nhấn giữ nút để xem hướng dẫn)", controlStrip),
             ("Cỡ chữ", fontSliderRow),
+            (nil, historyFontSliderRow),
             ("Kích thước khung PiP", pipCustomizeRow),
             (nil, pipCustomSizeRow),
             ("Độ trong suốt nền PiP", pipOpacityRow),
@@ -1126,6 +1155,11 @@ final class MainViewController: UIViewController {
         fontSlider.value = Float(fontSizePt)
         fontLabel.text = "Chữ: \(Int(fontSizePt))pt"
 
+        let savedHistFont = ud.double(forKey: "pip_history_font_pt")
+        if savedHistFont >= 11 && savedHistFont <= 26 { historyFontSizePt = CGFloat(savedHistFont) }
+        historyFontSlider.value = Float(historyFontSizePt)
+        historyFontLabel.text = "Dòng dưới: \(Int(historyFontSizePt))pt"
+
         themeIndex = ud.integer(forKey: "pip_theme_idx")
         pipSizePreset = ud.object(forKey: "pip_size_preset") as? Int ?? 1
         pipSizePreset = min(max(pipSizePreset, 0), 3)
@@ -1203,6 +1237,7 @@ final class MainViewController: UIViewController {
         }
 
         PiPManager.shared.contentVC.applyFontSize(fontSizePt)
+        PiPManager.shared.contentVC.applyHistoryFontSize(historyFontSizePt)
         if pipSizePreset == 3 {
             PiPManager.shared.contentVC.applyCustomSize(CGSize(width: pipCustomWidth, height: pipCustomHeight))
         } else {
@@ -1279,6 +1314,9 @@ final class MainViewController: UIViewController {
 
         fontSliderRow.addArrangedSubview(fontLabel)
         fontSliderRow.addArrangedSubview(fontSlider)
+        historyFontSliderRow.addArrangedSubview(historyFontLabel)
+        historyFontSliderRow.addArrangedSubview(historyFontSlider)
+        historyFontLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         pipCustomizeRow.addArrangedSubview(pipSizeSegment)
         pipOpacityRow.addArrangedSubview(opacityLabel)
@@ -1451,6 +1489,7 @@ final class MainViewController: UIViewController {
         audioModeSegment.addTarget(self, action: #selector(onAudioModeChanged), for: .valueChanged)
         displayModeSegment.addTarget(self, action: #selector(onDisplayModeChanged), for: .valueChanged)
         fontSlider.addTarget(self, action: #selector(onFontChanged), for: .valueChanged)
+        historyFontSlider.addTarget(self, action: #selector(onHistoryFontChanged), for: .valueChanged)
         pipSizeSegment.addTarget(self, action: #selector(onPipSizeChanged), for: .valueChanged)
         pipWidthSlider.addTarget(self, action: #selector(onPipCustomSizeChanged), for: .valueChanged)
         pipHeightSlider.addTarget(self, action: #selector(onPipCustomSizeChanged), for: .valueChanged)
@@ -2635,6 +2674,13 @@ final class MainViewController: UIViewController {
         fontLabel.text = "Chữ: \(Int(fontSizePt))pt"
         UserDefaults.standard.set(Double(fontSizePt), forKey: "pip_font_pt")
         PiPManager.shared.contentVC.applyFontSize(fontSizePt)
+    }
+
+    @objc private func onHistoryFontChanged() {
+        historyFontSizePt = CGFloat(round(historyFontSlider.value))
+        historyFontLabel.text = "Dòng dưới: \(Int(historyFontSizePt))pt"
+        UserDefaults.standard.set(Double(historyFontSizePt), forKey: "pip_history_font_pt")
+        PiPManager.shared.contentVC.applyHistoryFontSize(historyFontSizePt)
     }
 
     @objc private func onPipSizeChanged() {

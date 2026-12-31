@@ -125,6 +125,7 @@ final class PiPCaptionContentViewController: UIViewController {
     private(set) var currentSizePreset = 1
     private(set) var customLogicalSize: CGSize = CGSize(width: 440, height: 192)
     private(set) var currentFontSizePt: CGFloat = 17
+    private(set) var currentHistoryFontSizePt: CGFloat = 15
     private var pttBannerAutoHideWorkItem: DispatchWorkItem?
     private var lookupBannerAutoHideWorkItem: DispatchWorkItem?
     private var detectedNoticeWorkItem: DispatchWorkItem?
@@ -334,6 +335,13 @@ final class PiPCaptionContentViewController: UIViewController {
         currentFontSizePt = min(max(sizePt, 14), 28)
         activeEnRatchetH = 0
         activeViRatchetH = 0
+        DispatchQueue.main.async { [weak self] in
+            self?.onStateUpdated?()
+        }
+    }
+
+    func applyHistoryFontSize(_ sizePt: CGFloat) {
+        currentHistoryFontSizePt = min(max(sizePt, 11), 26)
         DispatchQueue.main.async { [weak self] in
             self?.onStateUpdated?()
         }
@@ -1105,8 +1113,8 @@ final class PiPCaptionContentViewController: UIViewController {
 
         let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
         let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
-        let smallOrigFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.0, 11), 15), weight: .medium)
-        let smallViFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.5, 10.5), 14.5), weight: .regular)
+        let smallOrigFont = UIFont.systemFont(ofSize: currentHistoryFontSizePt, weight: .medium)
+        let smallViFont = UIFont.systemFont(ofSize: max(currentHistoryFontSizePt - 0.5, 10.5), weight: .regular)
         let priorParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
 
         var priorRects: [CGRect] = []
@@ -1436,8 +1444,8 @@ final class PiPCaptionContentViewController: UIViewController {
         // Pack previous turns top-down tightly inside [snap.priorStartY, bodyBottom] without leaving black voids
         let isShowingLatestCommitted = (committedHistory.last?.orig == activeEnText)
         let priorPool = isShowingLatestCommitted ? Array(committedHistory.dropLast()) : committedHistory
-        let smallOrigFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.0, 11), 15), weight: .medium)
-        let smallViFont = UIFont.systemFont(ofSize: min(max(currentFontSizePt - 5.5, 10.5), 14.5), weight: .regular)
+        let smallOrigFont = UIFont.systemFont(ofSize: currentHistoryFontSizePt, weight: .medium)
+        let smallViFont = UIFont.systemFont(ofSize: max(currentHistoryFontSizePt - 0.5, 10.5), weight: .regular)
         let priorParagraphStyle = Self.makeCaptionParagraphStyle(lineSpacing: 1.5)
 
         struct PreparedBlock {
