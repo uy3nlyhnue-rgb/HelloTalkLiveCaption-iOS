@@ -543,9 +543,11 @@ final class ReviewQuizViewController: UIViewController {
         guard currentIndex < questions.count else { return }
         let text = questions[currentIndex].entry.english
         if tts.isSpeaking { tts.stopSpeaking(at: .immediate) }
+        SpeechManager.shared.prepareAudioSessionForSamplePlayback()
         let utter = AVSpeechUtterance(string: text)
         utter.voice = AVSpeechSynthesisVoice(language: "en-US")
         utter.rate = 0.45
+        utter.volume = 1.0
         tts.speak(utter)
     }
 

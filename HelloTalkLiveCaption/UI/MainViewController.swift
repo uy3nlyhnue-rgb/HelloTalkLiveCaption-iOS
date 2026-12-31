@@ -225,8 +225,7 @@ final class MainViewController: UIViewController {
             guard !en.isEmpty else { return }
             let cleanVi = Self.cleanVietnameseForStorage(currentVietnameseText)
             onSaveSentence?(en, cleanVi)
-            saveButton.setTitle("★ Đã lưu", for: .normal)
-            saveButton.setTitleColor(HTTheme.greenLive, for: .normal)
+            refreshSaveButtonState()
         }
 
         private func refreshSaveButtonState() {
@@ -1978,6 +1977,7 @@ final class MainViewController: UIViewController {
         utter.voice = AVSpeechSynthesisVoice(language: detected.speechLocaleId)
         utter.rate = 0.45
         utter.volume = 1.0
+        SpeechManager.shared.prepareAudioSessionForSamplePlayback()
         ttsSynth.speak(utter)
     }
 
@@ -2052,6 +2052,13 @@ final class MainViewController: UIViewController {
     private func saveTranscriptSentence(english: String, vietnamese: String) {
         let cleanEn = english.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanEn.isEmpty else { return }
+        if SavedSentenceStore.shared.contains(english: cleanEn) {
+            SavedSentenceStore.shared.delete(english: cleanEn)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            pttBannerLabel.isHidden = false
+            pttBannerLabel.text = "🗑 Đã bỏ lưu câu: \"\(cleanEn)\""
+            return
+        }
         SavedSentenceStore.shared.saveEnsuringVietnamese(english: cleanEn, vietnamese: vietnamese)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         pttBannerLabel.isHidden = false
@@ -2493,6 +2500,8 @@ final class MainViewController: UIViewController {
         pttBannerLabel.text = "💡 \(reply.english) (Đọc: \(reply.phonetic))"
         let utter = AVSpeechUtterance(string: reply.english)
         utter.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utter.volume = 1.0
+        SpeechManager.shared.prepareAudioSessionForSamplePlayback()
         ttsSynth.speak(utter)
     }
 
@@ -3034,6 +3043,8 @@ final class MainViewController: UIViewController {
             let utter = AVSpeechUtterance(string: targetText)
             utter.voice = AVSpeechSynthesisVoice(language: language.speechLocaleId)
             utter.rate = 0.48
+            utter.volume = 1.0
+            SpeechManager.shared.prepareAudioSessionForSamplePlayback()
             ttsSynth.speak(utter)
         }
     }
@@ -3499,6 +3510,11 @@ extension MainViewController {
                     targetMeaningLabel.isHidden = true
                 }
             }
+            if !lastTranslatedEn.isEmpty {
+                let viSaved = SavedSentenceStore.shared.contains(english: lastTranslatedEn)
+                viSaveBtn.setTitle(viSaved ? "★ Đã lưu" : "⭐ Lưu câu", for: .normal)
+                viSaveBtn.setTitleColor(viSaved ? HTTheme.greenLive : HTTheme.amber, for: .normal)
+            }
         }
 
         private func refreshSavedCount() {
@@ -3523,7 +3539,14 @@ extension MainViewController {
                 showToast("⚠ Hãy nhập câu tiếng Anh trước", isWarning: true)
                 return
             }
-            let already = SavedSentenceStore.shared.contains(english: cleanEn)
+            if SavedSentenceStore.shared.contains(english: cleanEn) {
+                SavedSentenceStore.shared.delete(english: cleanEn)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                refreshTargetState()
+                refreshSavedCount()
+                showToast("🗑 Đã bỏ lưu mẫu câu")
+                return
+            }
             SavedSentenceStore.shared.saveEnsuringVietnamese(english: cleanEn, vietnamese: vietnamese) { [weak self] updated in
                 guard let self = self else { return }
                 let activeTarget = (self.targetField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3535,7 +3558,7 @@ extension MainViewController {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             refreshTargetState()
             refreshSavedCount()
-            showToast(already ? "✓ Đã cập nhật mẫu câu" : "✓ Đã lưu mẫu câu")
+            showToast("✓ Đã lưu mẫu câu")
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -3616,6 +3639,7 @@ extension MainViewController {
                 self.lastTranslatedEn = en
                 self.viResultEnLabel.text = "🇺🇸 \(en)"
                 self.viResultCard.isHidden = false
+                self.refreshTargetState()
                 UIPasteboard.general.string = en
                 self.showToast("✓ Đã dịch & tự động Copy")
             }

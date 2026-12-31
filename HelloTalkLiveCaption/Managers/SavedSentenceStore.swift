@@ -158,6 +158,17 @@ final class SavedSentenceStore {
         persist(list)
     }
 
+    @discardableResult
+    func delete(english: String) -> Bool {
+        let norm = Self.normalizeKey(english)
+        guard !norm.isEmpty else { return false }
+        let before = loadAll()
+        let after = before.filter { Self.normalizeKey($0.english) != norm }
+        guard after.count != before.count else { return false }
+        persist(after)
+        return true
+    }
+
     func clearAll() {
         persist([])
     }

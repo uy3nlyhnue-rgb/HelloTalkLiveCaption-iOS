@@ -413,6 +413,13 @@ final class QuickComposeViewController: UIViewController, UITextViewDelegate {
 
     @objc private func onSaveTapped() {
         guard !currentEnglish.isEmpty else { return }
+        if SavedSentenceStore.shared.contains(english: currentEnglish) {
+            SavedSentenceStore.shared.delete(english: currentEnglish)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            refreshSaveButtonState()
+            showToast("🗑 Đã bỏ lưu câu")
+            return
+        }
         SavedSentenceStore.shared.save(english: currentEnglish, vietnamese: currentVietnamese)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         refreshSaveButtonState()
@@ -422,9 +429,11 @@ final class QuickComposeViewController: UIViewController, UITextViewDelegate {
     @objc private func onSpeakTapped() {
         guard !currentEnglish.isEmpty else { return }
         if tts.isSpeaking { tts.stopSpeaking(at: .immediate) }
+        SpeechManager.shared.prepareAudioSessionForSamplePlayback()
         let utter = AVSpeechUtterance(string: currentEnglish)
         utter.voice = AVSpeechSynthesisVoice(language: "en-US")
         utter.rate = 0.46
+        utter.volume = 1.0
         tts.speak(utter)
     }
 

@@ -189,9 +189,11 @@ final class SavedSentencesViewController: UIViewController, UITableViewDataSourc
         guard row >= 0 && row < filteredItems.count else { return }
         let text = filteredItems[row].english
         if tts.isSpeaking { tts.stopSpeaking(at: .immediate) }
+        SpeechManager.shared.prepareAudioSessionForSamplePlayback()
         let utter = AVSpeechUtterance(string: text)
         utter.voice = AVSpeechSynthesisVoice(language: "en-US")
         utter.rate = 0.45
+        utter.volume = 1.0
         tts.speak(utter)
     }
 

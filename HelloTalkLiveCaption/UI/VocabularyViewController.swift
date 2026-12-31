@@ -90,8 +90,11 @@ final class VocabularyViewController: UIViewController, UITableViewDataSource, U
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         guard !items.isEmpty else { return }
         let word = items[indexPath.row].english
+        if tts.isSpeaking { tts.stopSpeaking(at: .immediate) }
+        SpeechManager.shared.prepareAudioSessionForSamplePlayback()
         let utter = AVSpeechUtterance(string: word)
         utter.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utter.volume = 1.0
         tts.speak(utter)
     }
 
