@@ -2224,7 +2224,8 @@ final class SelfSpeechMonitor {
 
     /// Words with confidence below this (and > 0) are flagged as unclear.
     static let unclearThreshold: Double = 0.5
-    static let voiceRmsThreshold: Float = 0.008
+    static let voiceRmsThreshold: Float = 0.004
+    private static let maxPreRollBuffers = 35
 
     var onPartial: ((String) -> Void)?
     var onFinal: ((String, [PronunciationEvaluator.SpokenWordSegment]) -> Void)?
@@ -2254,6 +2255,7 @@ final class SelfSpeechMonitor {
     private var nextTaskAllowedTime: CFAbsoluteTime = 0
     private var consecutiveErrors = 0
     private var isStartingTask = false
+    private var agcGain: Float = 1.0
 
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -2285,6 +2287,7 @@ final class SelfSpeechMonitor {
         nextTaskAllowedTime = 0
         consecutiveErrors = 0
         isStartingTask = false
+        agcGain = 1.0
         lock.unlock()
 
         if let bridge = AudioRingBridge.openIfAvailable(resetHeader: false, named: AudioRingBridge.micFileName) {
@@ -2483,19 +2486,31 @@ final class SelfSpeechMonitor {
             sumSq += f * f
         }
         let rawRms = sqrt(sumSq / Float(count))
-        // ReplayKit .audioMic is often much quieter than AVAudioEngine mic; apply gentle
-        // capped gain so Apple SFSpeechRecognizer clearly hears normal speaking volume.
-        let gain: Float = (rawRms > 0.002 && peak > 0.001)
-            ? min(4.0, 0.75 / peak)
-            : 1.0
-        for i in 0..<count {
-            let boosted = (Float(src[i]) / 32768.0) * gain
-            dst[i] = max(-0.98, min(0.98, boosted))
-        }
         let now = CFAbsoluteTimeGetCurrent()
 
         var statusToReport: String?
         lock.lock()
+        // Smooth rolling AGC across chunks (prevents pumping/clipping that breaks SFSpeechRecognizer).
+        let prevGain = agcGain
+        let desiredGain: Float
+        if rawRms > 0.0025 && peak > 0.001 {
+            let rmsTarget: Float = 0.12
+            let peakCap = 0.85 / peak
+            desiredGain = max(1.0, min(6.0, min(rmsTarget / rawRms, peakCap)))
+        } else {
+            // Gently decay gain back toward 1.0 during silence so background noise isn't amplified.
+            desiredGain = 1.0
+        }
+        let alpha: Float = (desiredGain < prevGain) ? 0.35 : 0.08
+        let newGain = prevGain + (desiredGain - prevGain) * alpha
+        agcGain = newGain
+        let invCount = Float(1) / Float(max(1, count))
+        for i in 0..<count {
+            let g = prevGain + (newGain - prevGain) * (Float(i) * invCount)
+            let boosted = (Float(src[i]) / 32768.0) * g
+            dst[i] = max(-0.98, min(0.98, boosted))
+        }
+
         packetCount += 1
         activeTransport = transport
         if rawRms > maxRmsInWindow { maxRmsInWindow = rawRms }
@@ -2504,7 +2519,7 @@ final class SelfSpeechMonitor {
             let shownRms = maxRmsInWindow
             maxRmsInWindow = 0
             let taskState = (request != nil) ? "REC" : "IDLE"
-            statusToReport = String(format: "✓ Mic RK: %@ (%d, RMS %.3f, %@/%@)", transport, packetCount, shownRms, taskState, lastDiagTag)
+            statusToReport = String(format: "✓ Mic RK: %@ (%d, RMS %.3f, x%.1f, %@/%@)", transport, packetCount, shownRms, newGain, taskState, lastDiagTag)
         }
         if rawRms > Self.voiceRmsThreshold {
             lastVoiceTime = now
@@ -2520,9 +2535,13 @@ final class SelfSpeechMonitor {
         }
         if let req = request, finishingSince == 0 {
             req.append(buf)
-        } else if request == nil {
+        } else {
+            // Keep pre-roll when idle OR while waiting for Apple to finalize the previous utterance
+            // so continuing speech is never dropped between utterances.
             preRoll.append(buf)
-            if preRoll.count > 12 { preRoll.removeFirst(preRoll.count - 12) }
+            if preRoll.count > Self.maxPreRollBuffers {
+                preRoll.removeFirst(preRoll.count - Self.maxPreRollBuffers)
+            }
         }
         lock.unlock()
         if let msg = statusToReport { reportExternalStatus(msg) }
@@ -2591,7 +2610,7 @@ final class SelfSpeechMonitor {
                 self.lock.lock()
                 self.lastDiagTag = "E\(nsErr.code)"
                 self.consecutiveErrors += 1
-                let backoff = isBenignNoSpeech ? 0.6 : min(3.0, 0.8 * Double(self.consecutiveErrors))
+                let backoff = isBenignNoSpeech ? 0.25 : min(3.0, 0.8 * Double(self.consecutiveErrors))
                 self.nextTaskAllowedTime = CFAbsoluteTimeGetCurrent() + backoff
                 self.lock.unlock()
                 if self.latestText.isEmpty && !isBenignNoSpeech {
@@ -2613,9 +2632,9 @@ final class SelfSpeechMonitor {
         guard running, let req = request else { lock.unlock(); return }
         let gen = generation
         if finishingSince == 0 {
-            let silent = (now - lastVoiceTime) > 1.2
+            let silent = (now - lastVoiceTime) > 1.8
             let tooLong = (now - taskStart) > 45
-            if (silent && !latestText.isEmpty) || tooLong || (silent && (now - taskStart) > 4.5) {
+            if (silent && !latestText.isEmpty) || tooLong || (silent && (now - taskStart) > 6.0) {
                 finishingSince = now
                 lock.unlock()
                 req.endAudio()
@@ -2642,7 +2661,7 @@ final class SelfSpeechMonitor {
         latestSegments = []
         generation &+= 1
         if text.isEmpty {
-            nextTaskAllowedTime = max(nextTaskAllowedTime, CFAbsoluteTimeGetCurrent() + 0.5)
+            nextTaskAllowedTime = max(nextTaskAllowedTime, CFAbsoluteTimeGetCurrent() + 0.2)
         }
         lock.unlock()
         oldTask?.cancel()

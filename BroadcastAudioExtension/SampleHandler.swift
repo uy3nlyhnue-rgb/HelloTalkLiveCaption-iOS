@@ -506,10 +506,16 @@ final class Int16Mono16kConverter {
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     private var cachedSourceFormat: AVAudioFormat?
     private var cachedConverter: AVAudioConverter?
+    private var lastSrcRate: Double = 0
+    private var resampleAccum: [Float] = []
+    private var resamplePos: Double = 0
 
     func reset() {
         cachedSourceFormat = nil
         cachedConverter = nil
+        lastSrcRate = 0
+        resampleAccum.removeAll(keepingCapacity: true)
+        resamplePos = 0
     }
 
     func convert(_ sampleBuffer: CMSampleBuffer) -> [Int16]? {
@@ -613,19 +619,43 @@ final class Int16Mono16kConverter {
         if abs(srcRate - targetRate) < 1.0 {
             return mono.map { Self.floatToInt16($0) }
         }
-        let ratio = srcRate / targetRate
-        let outCount = max(1, Int(Double(frameCount) / ratio))
-        var out = [Int16](repeating: 0, count: outCount)
-        let lastIdx = frameCount - 1
-        for i in 0..<outCount {
-            let pos = Double(i) * ratio
-            let idx0 = min(lastIdx, Int(pos))
-            let idx1 = min(lastIdx, idx0 + 1)
-            let frac = Float(pos - Double(idx0))
-            let v = mono[idx0] * (1.0 - frac) + mono[idx1] * frac
-            out[i] = Self.floatToInt16(v)
+        // Continuous anti-aliased box-average decimation across chunk boundaries
+        // so 44.1kHz/48kHz ReplayKit .audioMic produces clean 16kHz speech with no aliasing or clicks.
+        if abs(srcRate - lastSrcRate) > 1.0 {
+            lastSrcRate = srcRate
+            resampleAccum.removeAll(keepingCapacity: true)
+            resamplePos = 0
         }
-        return out
+        resampleAccum.append(contentsOf: mono)
+        let ratio = srcRate / targetRate
+        var out: [Int16] = []
+        out.reserveCapacity(Int(Double(resampleAccum.count) / ratio) + 1)
+        let total = resampleAccum.count
+        while resamplePos + ratio <= Double(total) {
+            let startIdx = Int(resamplePos)
+            let endPos = resamplePos + ratio
+            let endIdx = min(total, Int(ceil(endPos)))
+            var sum: Float = 0
+            var weightSum: Float = 0
+            for i in startIdx..<endIdx {
+                let s = Double(i)
+                let e = s + 1.0
+                let w = Float(min(e, endPos) - max(s, resamplePos))
+                if w > 0 {
+                    sum += resampleAccum[i] * w
+                    weightSum += w
+                }
+            }
+            let val = weightSum > 0 ? (sum / weightSum) : 0
+            out.append(Self.floatToInt16(val))
+            resamplePos += ratio
+        }
+        let consumed = Int(floor(resamplePos))
+        if consumed > 0 {
+            resampleAccum.removeFirst(min(consumed, resampleAccum.count))
+            resamplePos -= Double(consumed)
+        }
+        return out.isEmpty ? nil : out
     }
 
     private static func floatToInt16(_ v: Float) -> Int16 {
