@@ -567,9 +567,9 @@ final class MainViewController: UIViewController {
 
     private let controlStrip: UIStackView = {
         let s = UIStackView()
-        s.axis = .horizontal
-        s.spacing = 4
-        s.distribution = .fillProportionally
+        s.axis = .vertical
+        s.spacing = 6
+        s.distribution = .fillEqually
         s.translatesAutoresizingMaskIntoConstraints = false
         return s
     }()
@@ -590,7 +590,7 @@ final class MainViewController: UIViewController {
         return b
     }()
 
-    private lazy var btnTheme = makeChipBtn("🎨", color: HTTheme.textPrimary)
+    private lazy var btnTheme = makeChipBtn("🎨 Màu PiP", color: HTTheme.textPrimary)
     private lazy var btnFilter = makeChipBtn("🧹 Lọc", color: HTTheme.skyCyan)
     private lazy var btnHdAudio = makeChipBtn("🎧 HD", color: HTTheme.greenLive)
     private lazy var btnAutoSpeak = makeChipBtn("🔊 Mẫu", color: HTTheme.textMuted)
@@ -691,9 +691,9 @@ final class MainViewController: UIViewController {
     }()
 
     private lazy var btnPipAction = makeChipBtn("PiP:🎙Việt", color: HTTheme.greenLive)
-    private lazy var btnPause = makeChipBtn("⏸", color: HTTheme.textPrimary)
-    private lazy var btnCopyAll = makeChipBtn("📋", color: HTTheme.textPrimary)
-    private lazy var btnClear = makeChipBtn("🗑", color: HTTheme.coral)
+    private lazy var btnPause = makeChipBtn("⏸ Dừng", color: HTTheme.textPrimary)
+    private lazy var btnCopyAll = makeChipBtn("📋 Chép", color: HTTheme.textPrimary)
+    private lazy var btnClear = makeChipBtn("🗑 Xóa", color: HTTheme.coral)
 
     // Font Slider
     private let fontSliderRow: UIStackView = {
@@ -1024,7 +1024,7 @@ final class MainViewController: UIViewController {
             (nil, broadcastRow),
             (nil, hdAudioRow),
             ("Kiểu hiển thị", displayModeSegment),
-            ("Công cụ nhanh", controlStrip),
+            ("Công cụ nhanh (nhấn giữ nút để xem hướng dẫn)", controlStrip),
             ("Cỡ chữ", fontSliderRow),
             ("Kích thước khung PiP", pipCustomizeRow),
             (nil, pipCustomSizeRow),
@@ -1079,11 +1079,44 @@ final class MainViewController: UIViewController {
         let b = UIButton(type: .system)
         b.setTitle(title, for: .normal)
         b.setTitleColor(color, for: .normal)
-        b.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .semibold)
+        b.titleLabel?.font = UIFont.systemFont(ofSize: 11.5, weight: .semibold)
+        b.titleLabel?.adjustsFontSizeToFitWidth = true
+        b.titleLabel?.minimumScaleFactor = 0.78
+        b.titleLabel?.numberOfLines = 1
+        b.titleLabel?.textAlignment = .center
         b.backgroundColor = HTTheme.surface
         b.layer.cornerRadius = 8
-        b.contentEdgeInsets = UIEdgeInsets(top: 4, left: 7, bottom: 4, right: 7)
+        b.contentEdgeInsets = UIEdgeInsets(top: 6, left: 4, bottom: 6, right: 4)
         return b
+    }
+
+    private struct ButtonHelpInfo {
+        let title: String
+        let message: String
+    }
+
+    private var buttonHelpMap: [ObjectIdentifier: ButtonHelpInfo] = [:]
+
+    private func attachLongPressHelp(to button: UIView, title: String, message: String) {
+        buttonHelpMap[ObjectIdentifier(button)] = ButtonHelpInfo(title: title, message: message)
+        let lp = UILongPressGestureRecognizer(target: self, action: #selector(handleButtonLongPressHelp(_:)))
+        lp.minimumPressDuration = 0.45
+        lp.cancelsTouchesInView = true
+        button.addGestureRecognizer(lp)
+    }
+
+    @objc private func handleButtonLongPressHelp(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              let view = gesture.view,
+              let info = buttonHelpMap[ObjectIdentifier(view)] else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        var presenter: UIViewController = self
+        while let next = presenter.presentedViewController {
+            presenter = next
+        }
+        let alert = UIAlertController(title: info.title, message: info.message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Đã hiểu", style: .default))
+        presenter.present(alert, animated: true)
     }
 
     private func loadPreferences() {
@@ -1231,9 +1264,18 @@ final class MainViewController: UIViewController {
         autoMuteRoomRow.addArrangedSubview(autoMuteRoomLabel)
         autoMuteRoomRow.addArrangedSubview(autoMuteRoomSwitch)
 
-        [btnHdAudio, btnTheme, btnFilter, btnAutoSpeak, btnPipAction, btnPause, btnCopyAll, btnClear].forEach {
-            controlStrip.addArrangedSubview($0)
-        }
+        let quickRow1 = UIStackView(arrangedSubviews: [btnHdAudio, btnFilter, btnAutoSpeak, btnTheme])
+        quickRow1.axis = .horizontal
+        quickRow1.spacing = 6
+        quickRow1.distribution = .fillEqually
+        let quickRow2 = UIStackView(arrangedSubviews: [btnPipAction, btnPause, btnCopyAll, btnClear])
+        quickRow2.axis = .horizontal
+        quickRow2.spacing = 6
+        quickRow2.distribution = .fillEqually
+        controlStrip.addArrangedSubview(quickRow1)
+        controlStrip.addArrangedSubview(quickRow2)
+        quickRow1.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        quickRow2.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
         fontSliderRow.addArrangedSubview(fontLabel)
         fontSliderRow.addArrangedSubview(fontSlider)
@@ -1283,7 +1325,7 @@ final class MainViewController: UIViewController {
 
             audioModeSegment.heightAnchor.constraint(equalToConstant: 30),
             displayModeSegment.heightAnchor.constraint(equalToConstant: 28),
-            controlStrip.heightAnchor.constraint(equalToConstant: 30),
+            controlStrip.heightAnchor.constraint(equalToConstant: 78),
             pipCustomizeRow.heightAnchor.constraint(equalToConstant: 28),
             pipCustomSizeRow.heightAnchor.constraint(equalToConstant: 26),
             pipOpacityRow.heightAnchor.constraint(equalToConstant: 30),
@@ -1427,6 +1469,22 @@ final class MainViewController: UIViewController {
         btnPause.addTarget(self, action: #selector(onPauseTapped), for: .touchUpInside)
         btnCopyAll.addTarget(self, action: #selector(onCopyAllTapped), for: .touchUpInside)
         btnClear.addTarget(self, action: #selector(onClearTapped), for: .touchUpInside)
+
+        // Long-press tooltips on all tool & feature buttons
+        attachLongPressHelp(to: langButton, title: "Ngôn ngữ nghe", message: "Tác dụng: Chọn ngôn ngữ cần nghe để dịch sang tiếng Việt.\nCách dùng: Chạm để chọn tự động nhận diện (Auto) hoặc ngôn ngữ cụ thể (EN, ZH, JA, KO...).")
+        attachLongPressHelp(to: textTranslateButton, title: "Dịch & Sửa câu nhanh", message: "Tác dụng: Gõ tiếng Việt dịch sang tiếng Anh tự nhiên, hoặc sửa câu tiếng Anh cho đúng giao tiếp.\nCách dùng: Chạm để mở, gõ câu rồi bấm dịch (app tự copy sẵn kết quả).")
+        attachLongPressHelp(to: pronunPracticeButton, title: "Luyện phát âm tiếng Anh", message: "Tác dụng: Nghe mẫu chậm, đọc thử và chấm điểm phát âm từng từ.\nCách dùng: Chạm để mở khung luyện đọc, bấm nghe mẫu hoặc bấm mic để đọc.")
+        attachLongPressHelp(to: vocabButton, title: "Sổ từ & Câu đã lưu", message: "Tác dụng: Xem lại từ vựng/câu đã lưu và làm bài tập ôn tập.\nCách dùng: Chạm để mở danh sách; trong bài nói bấm ⭐ để lưu/bỏ lưu.")
+        attachLongPressHelp(to: settingsButton, title: "Cài đặt", message: "Tác dụng: Chỉnh nguồn âm thanh, giao diện PiP, công cụ nhanh, cỡ chữ và API Key.\nCách dùng: Chạm để mở bảng cài đặt.")
+        attachLongPressHelp(to: toggleButton, title: "Bật / Dừng Live Caption", message: "Tác dụng: Bắt đầu hoặc dừng thu âm và hiển thị phụ đề nổi PiP.\nCách dùng: Chạm để bật/tắt; ở chế độ Nội Bộ Mọi App nhớ bấm thêm 'Bật Truyền Phát'.")
+        attachLongPressHelp(to: btnHdAudio, title: "🎧 HD / 🎙️ Mic tôi", message: "Tác dụng: Chuyển giữa ưu tiên âm thanh Bluetooth HD tối đa (A2DP) và thu cả giọng bạn nói qua ReplayKit.\nCách dùng: Chọn '🎧 HD' khi nghe nhạc/phòng nói để trong nhất (tắt & bật lại Truyền phát); chọn '🎙️ Mic tôi' khi muốn app dịch cả lời bạn nói.")
+        attachLongPressHelp(to: btnFilter, title: "🧹 Lọc từ đệm", message: "Tác dụng: Bật/tắt tự động lọc các từ ngập ngừng (uh, um, ah...).\nCách dùng: Chạm để bật (màu xanh) hoặc tắt (màu xám).")
+        attachLongPressHelp(to: btnAutoSpeak, title: "🔊 Đọc mẫu tự động", message: "Tác dụng: Tự động đọc to câu tiếng Anh sau khi bạn nói Việt→Anh (chỉ khi tắt Live).\nCách dùng: Chạm để bật/tắt.")
+        attachLongPressHelp(to: btnTheme, title: "🎨 Màu nền PiP", message: "Tác dụng: Đổi kiểu màu cho khung phụ đề nổi PiP.\nCách dùng: Chạm nhiều lần để chuyển lần lượt giữa các bộ màu.")
+        attachLongPressHelp(to: btnPipAction, title: "Nút giữa trên PiP", message: "Tác dụng: Chọn chức năng cho nút giữa của khung PiP.\nCách dùng: Chạm để chuyển giữa '🎙 Việt' (nói Việt→Anh) và '⏸ Dừng' (tạm dừng nghe).")
+        attachLongPressHelp(to: btnPause, title: "⏸ Tạm dừng / ▶ Tiếp tục", message: "Tác dụng: Tạm dừng hoặc tiếp tục nhận phụ đề khi đang bật Live.\nCách dùng: Chạm để tạm dừng/tiếp tục mà không cần tắt hẳn Truyền phát.")
+        attachLongPressHelp(to: btnCopyAll, title: "📋 Sao chép hội thoại", message: "Tác dụng: Copy toàn bộ lịch sử hội thoại Anh + Việt vào bộ nhớ tạm.\nCách dùng: Chạm để sao chép rồi dán vào ghi chú/tin nhắn.")
+        attachLongPressHelp(to: btnClear, title: "🗑 Xóa hội thoại", message: "Tác dụng: Xóa toàn bộ danh sách hội thoại đang hiển thị trên màn hình.\nCách dùng: Chạm để làm trống (không xóa các câu bạn đã lưu).")
 
         btnSpeakWord.addTarget(self, action: #selector(onSpeakWordTapped), for: .touchUpInside)
         btnCheckWordPronun.addTarget(self, action: #selector(onCheckWordPronunTapped), for: .touchUpInside)
@@ -1746,7 +1804,7 @@ final class MainViewController: UIViewController {
         btnAutoSpeak.setTitleColor(isAutoSpeakPtt ? HTTheme.greenLive : HTTheme.textMuted, for: .normal)
         btnPipAction.setTitle(isPipCenterVietnamesePtt ? "PiP:🎙Việt" : "PiP:⏸Dừng", for: .normal)
         btnPipAction.setTitleColor(isPipCenterVietnamesePtt ? HTTheme.greenLive : HTTheme.amber, for: .normal)
-        btnPause.setTitle(isPaused ? "▶" : "⏸", for: .normal)
+        btnPause.setTitle(isPaused ? "▶ Tiếp" : "⏸ Dừng", for: .normal)
         btnPause.setTitleColor(isPaused ? HTTheme.greenLive : HTTheme.textPrimary, for: .normal)
     }
 
